@@ -1,0 +1,411 @@
+import 'dart:async';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'clip_review.dart';
+import 'capture_theme.dart';
+
+class RecordTab extends StatefulWidget {
+  const RecordTab({super.key, required this.task});
+
+  final Map<String, dynamic> task;
+
+  @override
+  State<RecordTab> createState() => _RecordTabState();
+}
+
+const _camera = MethodChannel('kamerakita.ai/camera_sensor');
+final _historyRevision = ValueNotifier<int>(0);
+
+class RecordingHistory extends StatelessWidget {
+  const RecordingHistory({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Riwayat rekaman')),
+      body: ValueListenableBuilder<int>(
+        valueListenable: _historyRevision,
+        builder: (context, revision, _) => FutureBuilder<List<dynamic>?>(
+          future: _camera.invokeListMethod<dynamic>('history'),
+          builder: (context, snapshot) {
+            if (snapshot.hasError) {
+              return const Center(child: Text('Gagal membaca riwayat.'));
+            }
+            if (!snapshot.hasData) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            final clips = snapshot.data!;
+            if (clips.isEmpty) {
+              return const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.video_library_outlined,
+                        size: 44,
+                        color: brandBlue,
+                      ),
+                      SizedBox(height: 14),
+                      Text(
+                        'Belum ada rekaman tersimpan.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      SizedBox(height: 6),
+                      Text(
+                        'Mulai dari tab Tugas untuk menyiapkan rekaman.',
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+            return ListView.builder(
+              padding: const EdgeInsets.all(16),
+              itemCount: clips.length,
+              itemBuilder: (context, index) {
+                final clip = clips[index] as Map;
+                final date = DateTime.fromMillisecondsSinceEpoch(
+                  clip['time'] as int,
+                );
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  child: ListTile(
+                    leading: const CircleAvatar(
+                      backgroundColor: brandSky,
+                      foregroundColor: brandBlue,
+                      child: Icon(Icons.play_arrow_rounded),
+                    ),
+                    title: Text(clip['task'] as String? ?? 'Rekaman'),
+                    subtitle: Text(
+                      '${MaterialLocalizations.of(context).formatShortDate(date)} · ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(date))}',
+                    ),
+                    trailing: IconButton(
+                      tooltip: 'Metadata dan pemeriksaan',
+                      icon: const Icon(Icons.fact_check_outlined),
+                      onPressed: () async {
+                        await Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => ClipReview(
+                              id: clip['id'],
+                              directory: clip['directory'],
+                            ),
+                          ),
+                        );
+                        _historyRevision.value++;
+                      },
+                    ),
+                    onTap: () async {
+                      try {
+                        await _camera.invokeMethod('play', {'id': clip['id']});
+                      } on PlatformException catch (e) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                e.message ?? 'Gagal memutar rekaman',
+                              ),
+                            ),
+                          );
+                        }
+                      }
+                    },
+                  ),
+                );
+              },
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class RecordingButton extends StatelessWidget {
+  const RecordingButton({
+    super.key,
+    required this.recording,
+    required this.landscape,
+    required this.ready,
+    required this.busy,
+    required this.onPressed,
+  });
+
+  final bool recording, landscape, ready, busy;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => FilledButton.icon(
+    style: FilledButton.styleFrom(
+      minimumSize: const Size(116, 52),
+      backgroundColor: recording ? const Color(0xFFB91C1C) : null,
+    ),
+    onPressed: !busy && (recording || (ready && landscape)) ? onPressed : null,
+    icon: Icon(recording ? Icons.stop : Icons.fiber_manual_record),
+    label: Text(recording ? 'Stop' : 'Rekam'),
+  );
+}
+
+class _RecordTabState extends State<RecordTab> {
+  static const orientation = EventChannel('kamerakita.ai/orientation');
+  StreamSubscription<dynamic>? subscription;
+  Map<String, dynamic> imu = {};
+  Timer? monitor;
+  bool polling = false;
+  bool get sensorsReady =>
+      imu['accelerometer'] == true && imu['gyroscope'] == true;
+
+  Future<void> refreshImu() async {
+    if (polling) return;
+    polling = true;
+    try {
+      final value = await _camera.invokeMapMethod<String, dynamic>('imuStatus');
+      if (mounted) setState(() => imu = value ?? {});
+    } on PlatformException {
+      if (mounted) setState(() => imu = {});
+    } finally {
+      polling = false;
+    }
+  }
+
+  bool landscape = false;
+  bool ready = false;
+  bool recording = false;
+  bool busy = false;
+  int countdown = 0;
+  String? cameraError;
+
+  @override
+  void initState() {
+    super.initState();
+    subscription = orientation.receiveBroadcastStream().listen(
+      (state) {
+        if (mounted) {
+          setState(
+            () => landscape =
+                state == 'LANDSCAPE_LEFT' || state == 'LANDSCAPE_RIGHT',
+          );
+        }
+      },
+      onError: (Object e) {
+        if (mounted) setState(() => cameraError = e.toString());
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    monitor?.cancel();
+    subscription?.cancel();
+    super.dispose();
+  }
+
+  Future<void> startPreview() async {
+    setState(() => cameraError = null);
+    try {
+      await _camera.invokeMethod('startCamera');
+      await refreshImu();
+      if (mounted) setState(() => ready = true);
+    } catch (e) {
+      if (mounted) setState(() => cameraError = e.toString());
+    }
+  }
+
+  Future<void> toggleRecording() async {
+    if (busy) return;
+    final stopping = recording;
+    setState(() => busy = true);
+    try {
+      if (stopping) {
+        monitor?.cancel();
+        final result = await _camera.invokeMapMethod<String, dynamic>(
+          'stopRecording',
+        );
+        if (mounted && result != null) {
+          setState(() {
+            recording = false;
+            busy = false;
+          });
+          // PopScope updates after rebuilding with the completed state.
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) Navigator.pop(context, result);
+          });
+          return;
+        }
+      } else {
+        for (var seconds = 3; seconds > 0; seconds--) {
+          setState(() => countdown = seconds);
+          await Future<void>.delayed(const Duration(seconds: 1));
+          if (!mounted || !landscape) return;
+        }
+        setState(() => countdown = 0);
+        await _camera.invokeMethod('startRecording', {'metadata': widget.task});
+        if (mounted) {
+          setState(() => recording = true);
+          await refreshImu();
+          if (mounted && recording)
+            monitor = Timer.periodic(
+              const Duration(seconds: 1),
+              (_) => refreshImu(),
+            );
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Gagal memproses rekaman: $e')));
+      }
+    } finally {
+      if (stopping) _historyRevision.value++;
+      if (mounted) {
+        setState(() {
+          countdown = 0;
+          busy = false;
+          if (stopping) recording = false;
+        });
+      }
+    }
+  }
+
+  String get status {
+    if (cameraError != null) return cameraError!;
+    if (countdown > 0) return 'Bersiap merekam dalam $countdown';
+    if (busy) return recording ? 'Menyimpan rekaman…' : 'Memulai rekaman…';
+    if (recording) return 'Sedang merekam';
+    if (!ready) return 'Menyiapkan kamera…';
+    return landscape
+        ? widget.task['task_name'] as String
+        : 'Putar perangkat ke landscape';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const type = 'kamerakita/preview';
+    return PopScope(
+      canPop: !recording && !busy,
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(
+          backgroundColor: Colors.black,
+          foregroundColor: Colors.white,
+          title: const Text('Preview kamera'),
+          automaticallyImplyLeading: !recording && !busy,
+        ),
+        body: ColoredBox(
+          color: Colors.black,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (defaultTargetPlatform == TargetPlatform.android)
+                PlatformViewLink(
+                  viewType: type,
+                  surfaceFactory: (_, controller) => AndroidViewSurface(
+                    controller: controller as AndroidViewController,
+                    gestureRecognizers:
+                        const <Factory<OneSequenceGestureRecognizer>>{},
+                    hitTestBehavior: PlatformViewHitTestBehavior.transparent,
+                  ),
+                  onCreatePlatformView: (params) =>
+                      PlatformViewsService.initExpensiveAndroidView(
+                          id: params.id,
+                          viewType: type,
+                          layoutDirection: TextDirection.ltr,
+                        )
+                        ..addOnPlatformViewCreatedListener(
+                          params.onPlatformViewCreated,
+                        )
+                        ..addOnPlatformViewCreatedListener(
+                          (_) => startPreview(),
+                        )
+                        ..create(),
+                ),
+              SafeArea(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Container(
+                      margin: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xE60F172A),
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            status,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          Text(
+                            recording
+                                ? "IMU · Aksel ${imu['accel_samples'] ?? 0} · Giro ${imu['gyro_samples'] ?? 0}"
+                                : imu.isEmpty
+                                ? 'Memeriksa IMU…'
+                                : sensorsReady
+                                ? 'IMU tersedia · Akselerometer dan giroskop'
+                                : 'IMU tidak lengkap · Rekam dinonaktifkan',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: sensorsReady
+                                  ? Colors.tealAccent
+                                  : Colors.amberAccent,
+                            ),
+                          ),
+                          if (recording &&
+                              (imu['accel_live'] != true ||
+                                  imu['gyro_live'] != true))
+                            const Text(
+                              'Menunggu sampel IMU terbaru',
+                              style: TextStyle(color: Colors.amberAccent),
+                            ),
+                          if (!busy && !recording && ready && landscape)
+                            const Text(
+                              'Pasang headmount dan pastikan kedua tangan terlihat.',
+                              style: TextStyle(color: Colors.white70),
+                            ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: cameraError != null
+                          ? ElevatedButton(
+                              onPressed: startPreview,
+                              child: const Text('Coba lagi'),
+                            )
+                          : RecordingButton(
+                              ready: ready && sensorsReady,
+                              busy: busy,
+                              recording: recording,
+                              landscape: landscape,
+                              onPressed: toggleRecording,
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
-import android.util.Log
 import android.util.Range
 import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.Camera2Interop
@@ -15,7 +14,7 @@ import androidx.camera.video.Recorder
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.example.kamerakita_mobile.HandAnalyzer
-import io.flutter.view.TextureRegistry
+import androidx.camera.view.PreviewView
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -28,7 +27,7 @@ class CameraManager(
     private var videoCapture: VideoCapture<Recorder>? = null
     private var recording: Recording? = null
     private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
-    private var textureEntry: TextureRegistry.SurfaceTextureEntry? = null
+    private var preview: Preview? = null
     private var currentCamera: Camera? = null
 
     // Metadata extractors
@@ -38,60 +37,61 @@ class CameraManager(
     var isOisSupported: Boolean? = null
     var actualIntrinsicsMap: MutableMap<String, Any?> = mutableMapOf()
 
-    @SuppressLint("UnsafeOptInUsageError")
-    fun startCamera(textureRegistry: TextureRegistry, onCameraReady: () -> Unit): Long {
-        textureEntry = textureRegistry.createSurfaceTexture()
-        
-        val surfaceProvider = Preview.SurfaceProvider { request ->
-            val resolution = request.resolution
-            actualResolution = "${resolution.width}x${resolution.height}"
-            
-            textureEntry!!.surfaceTexture().setDefaultBufferSize(resolution.width, resolution.height)
-            val surface = android.view.Surface(textureEntry!!.surfaceTexture())
-            
-            request.provideSurface(surface, cameraExecutor) { 
-                surface.release() // FIX: Memory leak release
-            }
-        }
+    private var bindingGeneration = 0
+    private var provider: ProcessCameraProvider? = null
 
+    fun releasePreview() {
+        bindingGeneration++
+        provider?.unbindAll()
+        preview = null
+        videoCapture = null
+    }
+
+    @SuppressLint("UnsafeOptInUsageError")
+    fun startCamera(view: PreviewView, onReady: (Throwable?) -> Unit) {
+        val generation = ++bindingGeneration
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
         cameraProviderFuture.addListener({
-            val cameraProvider = cameraProviderFuture.get()
-            
-            val previewBuilder = Preview.Builder()
-            
-            // Lock FPS and Disable OIS for Physical-AI Dataset consistency
-            val extender = Camera2Interop.Extender(previewBuilder)
-            extender.setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(30, 30))
-            extender.setCaptureRequestOption(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF)
-            extender.setCaptureRequestOption(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
-
-            val preview = previewBuilder.build().also {
-                it.setSurfaceProvider(surfaceProvider)
-            }
-
-            val recorder = Recorder.Builder()
-                .setQualitySelector(QualitySelector.from(Quality.FHD))
-                .build()
-            videoCapture = VideoCapture.withOutput(recorder)
-
-            // Setup ImageAnalysis for Hand Tracking if available
-            var imageAnalysis: ImageAnalysis? = null
-            if (handAnalyzer != null) {
-                imageAnalysis = ImageAnalysis.Builder()
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .build()
-                imageAnalysis.setAnalyzer(cameraExecutor) { imageProxy ->
-                    handAnalyzer.analyze(imageProxy)
-                }
-            }
-
-            val cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
-
             try {
+                check(generation == bindingGeneration) { "Preview kamera sudah ditutup" }
+                val cameraProvider = cameraProviderFuture.get()
+                provider = cameraProvider
+
+                val previewBuilder = Preview.Builder()
+
+                // Lock FPS and Disable OIS for Physical-AI Dataset consistency
+                val extender = Camera2Interop.Extender(previewBuilder)
+                extender.setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(30, 30))
+                extender.setCaptureRequestOption(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF)
+                extender.setCaptureRequestOption(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+
+                val cameraPreview = previewBuilder.setTargetAspectRatio(AspectRatio.RATIO_16_9).build().also {
+                    preview = it
+                    it.targetRotation = view.display.rotation
+                    it.setSurfaceProvider(view.surfaceProvider)
+                }
+
+                val recorder = Recorder.Builder()
+                    .setQualitySelector(QualitySelector.from(Quality.FHD))
+                    .build()
+                videoCapture = VideoCapture.withOutput(recorder)
+
+                // Setup ImageAnalysis for Hand Tracking if available
+                var imageAnalysis: ImageAnalysis? = null
+                if (handAnalyzer != null) {
+                    imageAnalysis = ImageAnalysis.Builder()
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .build()
+                    imageAnalysis.setAnalyzer(cameraExecutor) { imageProxy ->
+                        handAnalyzer.analyze(imageProxy)
+                    }
+                }
+
+                val cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
+
                 cameraProvider.unbindAll()
                 
-                val useCases = mutableListOf<UseCase>(preview, videoCapture!!)
+                val useCases = mutableListOf<UseCase>(cameraPreview, videoCapture!!)
                 if (imageAnalysis != null) useCases.add(imageAnalysis)
                 
                 currentCamera = cameraProvider.bindToLifecycle(
@@ -122,23 +122,30 @@ class CameraManager(
                 actualIntrinsicsMap["intrinsics_status"] = if (intrinsicsCalib != null) "AVAILABLE" else "UNAVAILABLE"
 
 
-                onCameraReady()
+                actualResolution = cameraPreview.resolutionInfo?.resolution.toString()
+                onReady(null)
             } catch (exc: Exception) {
-                Log.e("CameraManager", "Use case binding failed", exc)
+                onReady(exc)
             }
 
         }, ContextCompat.getMainExecutor(context))
 
-        return textureEntry!!.id()
+
     }
 
-    fun startRecording(outputFile: File, onComplete: (File?, RecordingStats?, Throwable?) -> Unit) {
-        val videoCapture = this.videoCapture ?: return
+    fun updatePreviewRotation(rotation: Int) {
+        preview?.targetRotation = rotation
+    }
+
+    fun startRecording(outputFile: File, rotation: Int, onStarted: () -> Unit, onComplete: (File?, RecordingStats?, Throwable?) -> Unit) {
+        val videoCapture = checkNotNull(this.videoCapture)
+        videoCapture.targetRotation = rotation
         val recordingOptions = FileOutputOptions.Builder(outputFile).build()
 
         recording = videoCapture.output
             .prepareRecording(context, recordingOptions)
             .start(ContextCompat.getMainExecutor(context)) { recordEvent ->
+                if (recordEvent is VideoRecordEvent.Start) onStarted()
                 if (recordEvent is VideoRecordEvent.Finalize) {
                     if (!recordEvent.hasError()) {
                         onComplete(outputFile, recordEvent.recordingStats, null)
@@ -156,6 +163,6 @@ class CameraManager(
 
     fun close() {
         cameraExecutor.shutdown()
-        textureEntry?.release()
+        recording?.close()
     }
 }

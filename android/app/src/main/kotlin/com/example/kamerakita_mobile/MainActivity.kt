@@ -1,5 +1,14 @@
 package com.example.kamerakita_mobile
 
+import androidx.camera.view.PreviewView
+import android.view.Surface
+import android.view.View
+import android.content.Context
+import io.flutter.plugin.platform.PlatformView
+import io.flutter.plugin.platform.PlatformViewFactory
+import android.widget.VideoView
+import android.widget.MediaController
+import android.app.AlertDialog
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.annotation.NonNull
@@ -36,7 +45,122 @@ class MainActivity : FlutterActivity() {
     private lateinit var handAnalyzer: HandAnalyzer
     
     private var pendingStopResult: MethodChannel.Result? = null
-    private var tempCsvFile: File? = null
+    private var previewView: PreviewView? = null
+    private var permissionResult: MethodChannel.Result? = null
+    private var recordingActive = false
+    private val recordingsDir get() = File(filesDir, "recordings")
+    private var lastFinalization: Pair<Map<String, Any>?, String?>? = null
+
+    private fun bindCamera(result: MethodChannel.Result) {
+        val view = previewView ?: run {
+            result.error("PREVIEW", "Preview kamera sudah ditutup", null)
+            return
+        }
+        view.post {
+            if (previewView !== view) {
+                result.error("PREVIEW", "Preview kamera sudah ditutup", null)
+                return@post
+            }
+            cameraManager.startCamera(view) { error ->
+                if (error == null) result.success(null)
+                else result.error("CAMERA", error.message, null)
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_CODE_PERMISSIONS) {
+            permissionResult?.let {
+                if (allPermissionsGranted()) bindCamera(it)
+                else it.error("PERMISSION", "Izin kamera diperlukan.", null)
+            }
+            permissionResult = null
+        }
+    }
+
+    private var narrationDir: File? = null
+    private var narrationResult: MethodChannel.Result? = null
+    private var consentResult: MethodChannel.Result? = null
+    private var consentDir: File? = null
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 43) {
+            val result = narrationResult ?: return
+            narrationResult = null
+            val uri = data?.data
+            if (resultCode != RESULT_OK || uri == null) { result.success(null); return }
+            val dir = requireNotNull(narrationDir)
+            kotlinx.coroutines.GlobalScope.launch(Dispatchers.IO) {
+                val version = java.util.UUID.randomUUID().toString()
+                val part = File(dir, "$version.part")
+                try {
+                    dir.mkdirs()
+                    requireNotNull(contentResolver.openInputStream(uri)).use { input ->
+                        part.outputStream().use { out -> input.copyTo(out) }
+                    }
+                    val info = com.example.kamerakita_mobile.episode.Mp4Inspector.inspect(part)
+                    require(info["container"] == "video/mp4") { "Pilih video MP4" }
+                    require((info["audio_tracks"] as Int) > 0) { "MP4 tidak memiliki trek audio" }
+                    check(part.renameTo(File(dir, "$version.mp4"))) { "Gagal menyimpan versi narasi" }
+                    runOnUiThread { result.success(mapOf("version" to version, "specs" to info)) }
+                } catch (e: Exception) {
+                    runOnUiThread { result.error("IMPORT", e.message ?: "Impor gagal", null) }
+                } finally { part.delete() }
+            }
+            return
+        }
+        if (requestCode != 42) return
+        val result = consentResult ?: return
+        consentResult = null
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri == null) { result.success(null); return }
+        val dir = requireNotNull(consentDir)
+        kotlinx.coroutines.GlobalScope.launch(Dispatchers.IO) {
+            var temporary: File? = null
+            try {
+                val ext = when(contentResolver.getType(uri)) {
+                    "application/pdf" -> "pdf"
+                    "image/jpeg" -> "jpg"
+                    "image/png" -> "png"
+                    else -> error("Gunakan PDF, JPG, atau PNG")
+                }
+                dir.mkdirs()
+                val id = java.util.UUID.randomUUID()
+                val part = File(dir, "$id.part")
+                temporary = part
+                requireNotNull(contentResolver.openInputStream(uri)).use { input ->
+                    part.outputStream().use { out ->
+                        val buf = ByteArray(65536)
+                        var total = 0L
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            total += n
+                            require(total <= 20L * 1024 * 1024) { "Batas formulir 20 MB" }
+                            out.write(buf, 0, n)
+                        }
+                        require(total > 0)
+                    }
+                }
+                check(part.renameTo(File(dir, "$id.$ext")))
+                runOnUiThread { result.success(true) }
+            } catch (e: Exception) {
+                runOnUiThread { result.error("CONSENT", e.message, null) }
+            } finally { temporary?.delete() }
+        }
+    }
+
+    private fun finishCapture(data: Map<String, Any>?, error: String?) {
+        recordingActive = false
+        val pending = pendingStopResult
+        pendingStopResult = null
+        if (pending == null) lastFinalization = Pair(data, error)
+        else if (error != null) pending.error("RECORDING", error, null)
+        else pending.success(data)
+    }
+
     
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -54,12 +178,33 @@ class MainActivity : FlutterActivity() {
         
         cameraManager = CameraManager(this, this, handAnalyzer)
         
+        flutterEngine.platformViewsController.registry.registerViewFactory("kamerakita/preview",
+            object : PlatformViewFactory(null) {
+                override fun create(context: Context, viewId: Int, args: Any?): PlatformView {
+                    previewView = PreviewView(context).apply {
+                        implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                        scaleType = PreviewView.ScaleType.FIT_CENTER
+                    }
+                    val view = requireNotNull(previewView)
+                    return object : PlatformView {
+                        override fun getView(): View = view
+                        override fun dispose() {
+                            if (previewView === view) {
+                                previewView = null
+                                cameraManager.releasePreview()
+                            }
+                        }
+                    }
+                }
+            })
+
         orientationManager = OrientationManager(this) { state ->
             runOnUiThread {
                 orientationEventSink?.success(state)
             }
         }
         orientationManager.start()
+        displayManager.registerDisplayListener(displayListener, null)
 
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, ORIENTATION_CHANNEL).setStreamHandler(
             object : EventChannel.StreamHandler {
@@ -77,14 +222,91 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "startCamera" -> {
                     if (allPermissionsGranted()) {
-                        val textureId = cameraManager.startCamera(flutterEngine.renderer) {
-                            // Camera Ready
-                        }
-                        result.success(textureId)
+                        bindCamera(result)
                     } else {
+                        permissionResult = result
                         ActivityCompat.requestPermissions(this, REQUIRED_PERMISSIONS, REQUEST_CODE_PERMISSIONS)
-                        result.error("PERMISSIONS_DENIED", "Izin belum diberikan", null)
                     }
+                }
+                "openPilot" -> {
+                    val uri = android.net.Uri.parse(call.arguments as String)
+                    val local = uri.host in setOf("localhost","127.0.0.1","10.0.2.2")
+                    if (uri.scheme != "https" && !(local && uri.scheme == "http")) {
+                        result.error("URL","Alamat portal tidak valid",null)
+                    } else try {
+                        startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri))
+                        result.success(null)
+                    } catch (e: android.content.ActivityNotFoundException) {
+                        result.error("BROWSER","Browser tidak tersedia",null)
+                    }
+                }
+                "imuStatus" -> result.success(sensorRecorder.status())
+                "device" -> result.success(android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
+                "countries" -> result.success(java.util.Locale.getISOCountries().associateWith {
+                    java.util.Locale("", it).getDisplayCountry(java.util.Locale.ENGLISH)
+                })
+                "inspect" -> {
+                    val id = java.util.UUID.fromString(call.argument<String>("id")).toString()
+                    kotlinx.coroutines.GlobalScope.launch(Dispatchers.IO) {
+                        try {
+                            val info = com.example.kamerakita_mobile.episode.Mp4Inspector.inspect(File(File(recordingsDir, id), "video.mp4"))
+                            runOnUiThread { result.success(info) }
+                        } catch (e: Exception) {
+                            runOnUiThread { result.error("INSPECT", "MP4 tidak dapat diperiksa", null) }
+                        }
+                    }
+                }
+                "importNarration" -> {
+                    if (narrationResult != null) { result.error("BUSY", "Pemilih video aktif", null); return@setMethodCallHandler }
+                    val id = java.util.UUID.fromString(call.argument<String>("id")).toString()
+                    val clip = File(recordingsDir, id)
+                    if (!File(clip, "video.mp4").isFile) { result.error("SOURCE", "Video asli tidak tersedia", null); return@setMethodCallHandler }
+                    narrationDir = File(clip, "narration")
+                    narrationResult = result
+                    try {
+                        startActivityForResult(android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply {
+                            type = "video/mp4"
+                            addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                        }, 43)
+                    } catch(e: Exception) {
+                        narrationResult = null
+                        result.error("PICKER", e.message, null)
+                    }
+                }
+                "consent" -> {
+                    if (consentResult != null) { result.error("BUSY", "Pemilih dokumen aktif", null); return@setMethodCallHandler }
+                    val id = java.util.UUID.fromString(call.argument<String>("id")).toString()
+                    consentDir = File(File(recordingsDir, id), "consent")
+                    consentResult = result
+                    val intent = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply {
+                        type = "*/*"
+                        putExtra(android.content.Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf", "image/jpeg", "image/png"))
+                        addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                    }
+                    startActivityForResult(intent, 42)
+                }
+                "history" -> result.success(recordingsDir.listFiles().orEmpty()
+                    .map { File(it, "video.mp4") }.filter { it.isFile }
+                    .sortedByDescending { it.lastModified() }
+                     .map { video ->
+                        val dir = video.parentFile!!
+                        val taskName = runCatching { JSONObject(File(dir, "metadata.json").readText()).optString("task_name") }.getOrNull()
+                        mapOf("id" to dir.name, "time" to video.lastModified(), "directory" to dir.path, "task" to taskName)
+                    })
+                "play" -> {
+                    val id = java.util.UUID.fromString(call.argument<String>("id")).toString()
+                    val video = VideoView(this)
+                    val controller = MediaController(this)
+                    video.setMediaController(controller)
+                    val version = call.argument<String>("version")
+                    val relative = if (version == null) "video.mp4" else "narration/${java.util.UUID.fromString(version)}.mp4"
+                    val selected = File(File(recordingsDir, id), relative)
+                    if (!selected.isFile) { result.error("MISSING", "Video tidak tersedia", null); return@setMethodCallHandler }
+                    video.setVideoPath(selected.path)
+                    AlertDialog.Builder(this).setView(video).setPositiveButton("Tutup", null)
+                        .create().apply { setOnDismissListener { video.stopPlayback() }; show() }
+                    video.start()
+                    result.success(null)
                 }
                 "getOrientation" -> {
                     result.success(orientationManager.currentState)
@@ -95,79 +317,109 @@ class MainActivity : FlutterActivity() {
                         return@setMethodCallHandler
                     }
                     
-                    val tempVideo = storage.createTempVideoFile()
-                    tempCsvFile = storage.createTempImuFile()
-                    sensorRecorder.startRecording(tempCsvFile!!)
-                    handAnalyzer.startRecordingStats()
-                    
-                    
-                    val sessionStartedAtNs = android.os.SystemClock.elapsedRealtimeNanos()
+                    if (recordingActive) {
+                        result.error("BUSY", "Sesi masih aktif.", null)
+                        return@setMethodCallHandler
+                    }
+                    recordingActive = true
+                    lastFinalization = null
+                    val initialOrientation = orientationManager.currentState
+                    val rotation = if (initialOrientation == "LANDSCAPE_LEFT") Surface.ROTATION_90 else Surface.ROTATION_270
                     val sessionId = java.util.UUID.randomUUID().toString()
+                    val dir = File(recordingsDir, sessionId)
+                    dir.mkdirs()
+                    val tempVideo = File(dir, "recording.partial.mp4")
+                    val csv = File(dir, "imu.csv")
+                    var started = false
+                    try {
+                        val task = requireNotNull(call.argument<Map<String, Any>>("metadata"))
+                        val json = JSONObject(task).put("device", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
+                        File(dir, "metadata.json").writeText(json.toString())
+                        sensorRecorder.startRecording(csv)
+                        handAnalyzer.startRecordingStats()
+                        val sessionStartedAtNs = android.os.SystemClock.elapsedRealtimeNanos()
+                        cameraManager.startRecording(tempVideo, rotation, {
+                            started = true
+                            result.success(null)
+                        }) { videoFile, stats, error ->
+                            val videoFinalizedAtNs = android.os.SystemClock.elapsedRealtimeNanos()
+                            val imuMeta = sensorRecorder.stopRecording()
+                            val handScore = handAnalyzer.stopRecordingStats()
 
-                    cameraManager.startRecording(tempVideo) { videoFile, stats, error ->
-                        val videoFinalizedAtNs = android.os.SystemClock.elapsedRealtimeNanos()
-                        val imuMeta = sensorRecorder.stopRecording()
-                        val handScore = handAnalyzer.stopRecordingStats()
-                        
-                        if (error == null && videoFile != null && tempCsvFile != null) {
-                            
-                            val sessionTiming = mapOf(
-                                "session_id" to sessionId,
-                                "session_started_at_ns" to sessionStartedAtNs,
-                                "video_finalized_at_ns" to videoFinalizedAtNs,
-                                "video_duration_ns" to (stats?.recordedDurationNanos ?: 0L),
-                                "video_first_frame_timestamp_ns" to null,
-                                "video_timestamp_source" to "NOT_AVAILABLE",
-                                "imu_started_at_ns" to sensorRecorder.imuStartedAtNs,
-                                "imu_stopped_at_ns" to sensorRecorder.imuStoppedAtNs
-                            ) as Map<String, Any?>
+                            if (error == null && videoFile != null) {
 
-                            val camMeta = (mapOf(
-                                "camera_id" to "0",
-                                "lens_facing" to "BACK",
-                                "sensor_orientation" to cameraManager.actualSensorOrientation,
-                                "ois_available" to (cameraManager.isOisSupported ?: false)
-                            ) + cameraManager.actualIntrinsicsMap) as Map<String, Any?>
-                            
-                            val capMeta = mapOf(
-                                "orientation_required" to "LANDSCAPE",
-                                "orientation_integrity" to if (orientationManager.isLandscape()) "PASSED" else "FAILED_ORIENTATION_POLICY",
-                                "resolution" to cameraManager.actualResolution,
-                                "fps_requested" to cameraManager.actualFpsRequested,
-                                "fps_observed" to null, // Replaced fake FPS with null
-                                "fps_observed_status" to "NOT_AVAILABLE",
-                                "codec" to "HEVC",
-                                "perception" to handScore
-                            ) as Map<String, Any?>
-                            
-                            // Phase 15: Run Heavy IO off Main Thread using Coroutines
-                            kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                                try {
-                                    val finalPayload = episodeManager.finalizeEpisode(
-                                        videoFile, tempCsvFile!!, sessionTiming, capMeta, camMeta, imuMeta
-                                    )
-                                    val jsonStr = org.json.JSONObject(finalPayload).toString()
-                                    runOnUiThread {
-                                        pendingStopResult?.success(mapOf("payload" to jsonStr))
-                                        pendingStopResult = null
-                                    }
-                                } catch (e: Exception) {
-                                    runOnUiThread {
-                                        pendingStopResult?.error("FINALIZE_ERROR", e.message, null)
-                                        pendingStopResult = null
+                                val sessionTiming = mapOf(
+                                    "session_id" to sessionId,
+                                    "session_started_at_ns" to sessionStartedAtNs,
+                                    "video_finalized_at_ns" to videoFinalizedAtNs,
+                                    "video_duration_ns" to (stats?.recordedDurationNanos ?: 0L),
+                                    "video_first_frame_timestamp_ns" to null,
+                                    "video_timestamp_source" to "NOT_AVAILABLE",
+                                    "imu_started_at_ns" to sensorRecorder.imuStartedAtNs,
+                                    "imu_stopped_at_ns" to sensorRecorder.imuStoppedAtNs
+                                ) as Map<String, Any?>
+
+                                val camMeta = (mapOf(
+                                    "camera_id" to "0",
+                                    "lens_facing" to "BACK",
+                                    "sensor_orientation" to cameraManager.actualSensorOrientation,
+                                    "ois_available" to (cameraManager.isOisSupported ?: false)
+                                ) + cameraManager.actualIntrinsicsMap) as Map<String, Any?>
+
+                                val capMeta = mapOf(
+                                    "orientation_required" to "LANDSCAPE",
+                                    "orientation_at_start" to initialOrientation,
+                                    "resolution" to cameraManager.actualResolution,
+                                    "fps_requested" to cameraManager.actualFpsRequested,
+                                    "fps_observed" to null, // Replaced fake FPS with null
+                                    "fps_observed_status" to "NOT_AVAILABLE",
+                                    "codec" to "HEVC",
+                                    "perception" to handScore
+                                ) as Map<String, Any?>
+
+                                // Phase 15: Run Heavy IO off Main Thread using Coroutines
+                                kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                    try {
+                                        val saved = File(dir, "video.mp4")
+                                        check(videoFile.renameTo(saved)) { "Gagal menyimpan MP4" }
+                                        val finalPayload = episodeManager.finalizeEpisode(
+                                            saved, csv, sessionTiming, capMeta, camMeta, imuMeta
+                                        )
+                                        val jsonStr = org.json.JSONObject(finalPayload).toString()
+                                        File(dir, "manifest.json").writeText(jsonStr)
+                                        runOnUiThread {
+                                            finishCapture(mapOf("id" to sessionId, "directory" to dir.path), null)
+                                        }
+                                    } catch (e: Exception) {
+                                        runOnUiThread {
+                                            finishCapture(null, e.message ?: "Gagal menyimpan metadata")
+                                        }
                                     }
                                 }
+                            } else {
+                                val message = error?.message ?: "Perekaman gagal"
+                                if (!started) result.error("START", message, null)
+                                finishCapture(null, message)
                             }
-                        } else {
-                            pendingStopResult?.error("RECORDING_ERROR", error?.message ?: "Unknown", null)
-                            pendingStopResult = null
                         }
+                    } catch (e: Exception) {
+                        recordingActive = false
+                        sensorRecorder.stopRecording()
+                        result.error("START", e.message, null)
                     }
-                    result.success("Recording Started")
                 }
                 "stopRecording" -> {
-                    pendingStopResult = result
-                    cameraManager.stopRecording()
+                    val completed = lastFinalization
+                    if (completed != null) {
+                        lastFinalization = null
+                        if (completed.second == null) result.success(completed.first)
+                        else result.error("RECORDING", completed.second, null)
+                    } else if (!recordingActive || pendingStopResult != null) {
+                        result.error("STATE", "Tidak ada sesi yang dapat dihentikan.", null)
+                    } else {
+                        pendingStopResult = result
+                        cameraManager.stopRecording()
+                    }
                 }
                 else -> {
                     result.notImplemented()
@@ -176,8 +428,20 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private val displayManager get() = getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
+    private val displayListener = object : android.hardware.display.DisplayManager.DisplayListener {
+        override fun onDisplayAdded(id: Int) {}
+        override fun onDisplayRemoved(id: Int) {}
+        override fun onDisplayChanged(id: Int) {
+            previewView?.display?.let { display ->
+                if (display.displayId == id) cameraManager.updatePreviewRotation(display.rotation)
+            }
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        displayManager.unregisterDisplayListener(displayListener)
         orientationManager.stop()
         cameraManager.close()
         handAnalyzer.close()
@@ -189,6 +453,6 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val REQUEST_CODE_PERMISSIONS = 10
-        private val REQUIRED_PERMISSIONS = arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+        private val REQUIRED_PERMISSIONS = arrayOf(Manifest.permission.CAMERA)
     }
 }

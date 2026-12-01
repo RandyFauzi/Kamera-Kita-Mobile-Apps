@@ -7,7 +7,7 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import java.io.File
 import java.io.FileOutputStream
-import java.io.OutputStreamWriter
+import java.io.BufferedWriter
 import android.os.SystemClock
 import kotlin.math.sqrt
 
@@ -17,7 +17,7 @@ class SensorRecorder(context: Context) : SensorEventListener {
     private val gyro = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
     
     private var isRecording = false
-    private var writer: OutputStreamWriter? = null
+    private var writer: BufferedWriter? = null
     
     // Metrics variables
     private var sampleCount = 0
@@ -28,9 +28,26 @@ class SensorRecorder(context: Context) : SensorEventListener {
     var imuStartedAtNs: Long = 0
     var imuStoppedAtNs: Long = 0
 
+    private var accelSamples = 0
+    private var gyroSamples = 0
+    private var lastAccel = 0L
+    private var lastGyro = 0L
+
+    fun status(): Map<String, Any> = mapOf(
+        "accelerometer" to (accel != null), "gyroscope" to (gyro != null),
+        "accel_samples" to accelSamples, "gyro_samples" to gyroSamples,
+        "accel_live" to (isRecording && SystemClock.elapsedRealtimeNanos() - lastAccel < 2_000_000_000L),
+        "gyro_live" to (isRecording && SystemClock.elapsedRealtimeNanos() - lastGyro < 2_000_000_000L)
+    )
+
     fun startRecording(outputFile: File) {
+        check(accel != null && gyro != null) { "Akselerometer dan giroskop diperlukan untuk sesi IMU." }
+        accelSamples = 0
+        gyroSamples = 0
+        lastAccel = 0L
+        lastGyro = 0L
         val fos = FileOutputStream(outputFile)
-        writer = OutputStreamWriter(fos)
+        writer = BufferedWriter(fos.writer(Charsets.UTF_8), 65536)
         writer?.write("timestamp,sensor,x,y,z\n")
         
         sampleCount = 0
@@ -40,8 +57,8 @@ class SensorRecorder(context: Context) : SensorEventListener {
         
         imuStartedAtNs = SystemClock.elapsedRealtimeNanos()
         
-        sensorManager.registerListener(this, accel, SensorManager.SENSOR_DELAY_FASTEST)
-        sensorManager.registerListener(this, gyro, SensorManager.SENSOR_DELAY_FASTEST)
+        check(sensorManager.registerListener(this, accel, SensorManager.SENSOR_DELAY_FASTEST)) { "Akselerometer gagal dimulai" }
+        check(sensorManager.registerListener(this, gyro, SensorManager.SENSOR_DELAY_FASTEST)) { "Giroskop gagal dimulai" }
         isRecording = true
     }
 
@@ -62,7 +79,7 @@ class SensorRecorder(context: Context) : SensorEventListener {
 
         if (sampleCount > 1 && timestamps.isNotEmpty()) {
             val durationNs = lastTimestampNs - firstTimestampNs
-            actualMeanRateHz = (sampleCount - 1).toDouble() / (durationNs / 1_000_000_000.0)
+            if (durationNs > 0) actualMeanRateHz = (sampleCount - 1).toDouble() / (durationNs / 1_000_000_000.0)
             
             val intervals = mutableListOf<Long>()
             for (i in 1 until timestamps.size) {
@@ -83,6 +100,8 @@ class SensorRecorder(context: Context) : SensorEventListener {
         }
 
         return mapOf(
+            "accel_samples" to accelSamples,
+            "gyro_samples" to gyroSamples,
             "requested_rate_hz" to "FASTEST", // SensorManager constant
             "actual_mean_rate_hz" to actualMeanRateHz,
             "median_interval_ns" to medianIntervalNs,
@@ -106,6 +125,8 @@ class SensorRecorder(context: Context) : SensorEventListener {
         // but for short episodes this is fine for exact jitter calculation.
         timestamps.add(ts)
         sampleCount++
+        if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) { accelSamples++; lastAccel = ts }
+        else { gyroSamples++; lastGyro = ts }
 
         val sensorName = if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) "ACCEL" else "GYRO"
         writer?.write("${ts},${sensorName},${event.values[0]},${event.values[1]},${event.values[2]}\n")
