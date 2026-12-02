@@ -1,10 +1,117 @@
 import 'package:flutter/material.dart';
 
+import 'clear_glass.dart';
+
 const brandBlue = Color(0xFF0369A1);
+const brandDeepBlue = Color(0xFF0F2E52);
 const brandInk = Color(0xFF0F172A);
 const brandMuted = Color(0xFF475569);
 const brandLine = Color(0xFFE2E8F0);
 const brandSky = Color(0xFFE0F2FE);
+const brandSurfaceSoft = Color(0xFFF1F5F9);
+
+class KameraKitaBrandTitle extends StatelessWidget {
+  const KameraKitaBrandTitle({super.key, this.section});
+
+  final String? section;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: Image.asset(
+            'assets/kamerakita-mark.png',
+            width: 34,
+            height: 34,
+            excludeFromSemantics: true,
+          ),
+        ),
+        const SizedBox(width: 10),
+        Flexible(
+          child: Text.rich(
+            TextSpan(
+              text: 'KameraKita',
+              style: const TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 18,
+                letterSpacing: -0.3,
+              ),
+              children: [
+                const TextSpan(
+                  text: ' AI',
+                  style: TextStyle(color: brandBlue),
+                ),
+                if (section != null)
+                  TextSpan(
+                    text: ' · $section',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: brandMuted,
+                      fontSize: 15,
+                    ),
+                  ),
+              ],
+            ),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class CircleHeaderButton extends StatelessWidget {
+  const CircleHeaderButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 8),
+      child: Tooltip(
+        message: tooltip,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: Colors.white,
+            border: Border.all(color: brandLine.withValues(alpha: 0.8)),
+            boxShadow: [
+              BoxShadow(
+                color: brandInk.withValues(alpha: 0.06),
+                blurRadius: 12,
+                offset: const Offset(0, 3),
+              ),
+            ],
+          ),
+          child: Material(
+            color: Colors.transparent,
+            shape: const CircleBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onPressed,
+              child: SizedBox(
+                width: 40,
+                height: 40,
+                child: Icon(icon, size: 20, color: brandInk),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 ThemeData cameraTheme() {
   final base = ThemeData(
@@ -25,14 +132,16 @@ ThemeData cameraTheme() {
     textTheme: base.textTheme
         .copyWith(
           headlineMedium: const TextStyle(
-            fontSize: 30,
-            height: 1.14,
+            fontSize: 28,
+            height: 1.15,
             fontWeight: FontWeight.w800,
+            letterSpacing: -0.4,
           ),
           headlineSmall: const TextStyle(
-            fontSize: 24,
+            fontSize: 22,
             height: 1.2,
             fontWeight: FontWeight.w800,
+            letterSpacing: -0.3,
           ),
           titleLarge: const TextStyle(
             fontSize: 20,
@@ -47,10 +156,11 @@ ThemeData cameraTheme() {
         )
         .apply(bodyColor: brandInk, displayColor: brandInk),
     appBarTheme: const AppBarTheme(
-      backgroundColor: Colors.white,
+      backgroundColor: Colors.transparent,
       foregroundColor: brandInk,
+      elevation: 0,
       scrolledUnderElevation: 0,
-      shape: Border(bottom: BorderSide(color: brandLine)),
+      surfaceTintColor: Colors.transparent,
     ),
     navigationBarTheme: const NavigationBarThemeData(
       backgroundColor: Colors.white,

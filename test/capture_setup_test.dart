@@ -41,8 +41,6 @@ void main() {
       await tester.pumpWidget(const MaterialApp(home: CaptureTasks()));
       await tester.pumpAndSettle();
       expect(calls, isEmpty);
-      await tester.tap(find.text('Repairs and DIY'));
-      await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('Woodworking'));
       await tester.tap(find.text('Woodworking'));
       await tester.pumpAndSettle();

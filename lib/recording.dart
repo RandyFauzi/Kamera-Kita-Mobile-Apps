@@ -27,11 +27,30 @@ class RecordingHistory extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Riwayat rekaman')),
+      appBar: AppBar(title: const KameraKitaBrandTitle(section: 'Riwayat')),
       body: ValueListenableBuilder<int>(
         valueListenable: _historyRevision,
         builder: (context, revision, _) => FutureBuilder<List<dynamic>?>(
-          future: _camera.invokeListMethod<dynamic>('history'),
+          future: kIsWeb
+              ? Future.value([
+                  {
+                    'id': 'preview-clip-1',
+                    'time': DateTime.now()
+                        .subtract(const Duration(hours: 2))
+                        .millisecondsSinceEpoch,
+                    'directory': '/preview/1',
+                    'task': 'Woodworking',
+                  },
+                  {
+                    'id': 'preview-clip-2',
+                    'time': DateTime.now()
+                        .subtract(const Duration(days: 1))
+                        .millisecondsSinceEpoch,
+                    'directory': '/preview/2',
+                    'task': 'Soldering and microsoldering',
+                  },
+                ])
+              : _camera.invokeListMethod<dynamic>('history'),
           builder: (context, snapshot) {
             if (snapshot.hasError) {
               return const Center(child: Text('Gagal membaca riwayat.'));
@@ -69,7 +88,7 @@ class RecordingHistory extends StatelessWidget {
               );
             }
             return ListView.builder(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 112),
               itemCount: clips.length,
               itemBuilder: (context, index) {
                 final clip = clips[index] as Map;
