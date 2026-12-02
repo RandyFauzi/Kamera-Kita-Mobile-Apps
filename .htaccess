@@ -1,0 +1,13 @@
+Options -Indexes
+RewriteEngine On
+
+# Keep the host's certificate validation path available.
+RewriteRule ^\.well-known(?:/|$) - [L]
+
+# Laravel application files are loaded by PHP, never served directly.
+RewriteRule (^|/)\. - [F,L]
+RewriteRule ^(?:app|bootstrap|config|database|resources|routes|storage|tests|vendor)(?:/|$) - [F,L,NC]
+
+# Only public/ handles browser traffic. Laravel's own rules handle routes there.
+RewriteRule ^public(?:/|$) - [L]
+RewriteRule ^(.*)$ public/$1 [L]
