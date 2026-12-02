@@ -6,9 +6,15 @@ import 'capture_setup.dart';
 import 'capture_theme.dart';
 import 'clear_glass.dart';
 import 'glass_bottom_nav.dart';
+import 'language_settings.dart';
+import 'legal_privacy.dart';
+import 'notification_settings.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  LanguageRepository.fetchPreferredLanguage();
+  NotificationRepository.fetchPreferences();
+  LegalRepository.fetchConsentStatus();
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
@@ -169,26 +175,12 @@ class ProfileDashboard extends StatelessWidget {
   }
 
   void _showSettings(BuildContext context) {
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Pengaturan KameraKita AI'),
-        content: const Text(
-          'Versi Pilot 1618 · Schema V3.2\nRekaman disimpan terenkripsi lokal dan diverifikasi dengan Android Keystore ES256.',
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SettingsScreen(
+          onOpenHistory: onOpenHistory,
+          onOpenPortal: onOpenPortal,
         ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              onOpenHistory();
-            },
-            child: const Text('Riwayat Rekaman'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Selesai'),
-          ),
-        ],
       ),
     );
   }
