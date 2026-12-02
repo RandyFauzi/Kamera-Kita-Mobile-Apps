@@ -2,15 +2,18 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\ClipIndexer;
+use App\Services\ImuCsv;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use RuntimeException;
+use Throwable;
 
 class SkilledTradeClipController extends Controller
 {
-    public function store(Request $request)
+    public function store(Request $request, ImuCsv $imu, ClipIndexer $indexer)
     {
         $owner = $request->user();
         $data = $request->validate([
@@ -42,7 +45,11 @@ class SkilledTradeClipController extends Controller
         }
         $id = strtolower($data['clip_id']);
         $base = Storage::disk('local')->path("clips/{$owner->getKey()}/$id");
-        $this->validateImu($request->file('sensor')->getRealPath());
+        [$imuStatus, $imuError] = $imu->inspect($request->file('sensor')->getRealPath());
+        if ($imuStatus === 'unchecked') {
+            throw new RuntimeException($imuError);
+        }
+        abort_unless($imuStatus === 'valid', 422, $imuError);
         File::ensureDirectoryExists($base);
         $lock = fopen("$base/.lock", 'c');
         if (! $lock || ! flock($lock, LOCK_EX)) {
@@ -109,6 +116,15 @@ class SkilledTradeClipController extends Controller
             }
             File::replace("$base/current.json", json_encode(['clip_id' => $id, 'revision' => $version, 'status' => 'pending_server_review'], JSON_THROW_ON_ERROR));
 
+            try {
+                $warnings = $indexer->sync($owner->getKey(), $id, $imuStatus);
+                if ($warnings !== []) {
+                    logger()->warning('Some Mobile archive revisions could not be indexed.', ['clip' => $id, 'errors' => $warnings]);
+                }
+            } catch (Throwable $exception) {
+                report($exception);
+            }
+
             return response()->json(['clip_id' => $id, 'narration_sha256' => $narrationHash, 'revision' => $version, 'status' => 'pending_server_review']);
         } finally {
             File::deleteDirectory($stage);
@@ -124,30 +140,6 @@ class SkilledTradeClipController extends Controller
         abort_unless(File::isFile($pointer), 404);
 
         return response()->json(json_decode(File::get($pointer), true, flags: JSON_THROW_ON_ERROR));
-    }
-
-    private function validateImu(string $path): void
-    {
-        $file = fopen($path, 'rb');
-        if ($file === false) {
-            throw new RuntimeException('Cannot read IMU CSV');
-        }
-        try {
-            $last = ['ACCEL' => 0, 'GYRO' => 0];
-            abort_unless(trim((string) fgets($file, 1024)) === 'timestamp,sensor,x,y,z', 422, 'Invalid IMU CSV header.');
-            while (($line = fgets($file, 1024)) !== false) {
-                $row = explode(',', trim($line));
-                abort_unless(count($row) === 5 && isset($last[$row[1]]) && ctype_digit($row[0])
-                    && (int) $row[0] > $last[$row[1]], 422, 'Invalid sensor or timestamp in IMU CSV.');
-                foreach (array_slice($row, 2) as $axis) {
-                    abort_unless(is_numeric($axis) && is_finite((float) $axis), 422, 'Invalid IMU axis.');
-                }
-                $last[$row[1]] = (int) $row[0];
-            }
-            abort_unless(feof($file) && min($last) > 0, 422, 'IMU requires ACCEL and GYRO samples.');
-        } finally {
-            fclose($file);
-        }
     }
 
     private function json(string $path, mixed $payload): void
