@@ -12,7 +12,7 @@ use Laravel\Sanctum\PersonalAccessToken;
 
 class MobileAuthController extends Controller
 {
-    private const PROFILE_FIELDS = ['id', 'name', 'email', 'height_cm'];
+    private const PROFILE_FIELDS = ['id', 'name', 'email', 'role', 'height_cm'];
 
     public function login(Request $request)
     {

@@ -45,9 +45,11 @@
                             <p class="muted">{{ $task->description }}</p>
                         @endif
                         <div class="kk-preview-meta">
-                            <span>⏱ {{ $task->estimated_minutes }}–{{ $task->max_duration_minutes }} menit</span>
-                            <span>📋 {{ count($task->steps ?? []) }} langkah</span>
-                            <span>🚫 {{ count($task->donts ?? []) }} larangan</span>
+                            <span>{{ $task->estimated_minutes }}–{{ $task->max_duration_minutes }} menit</span>
+                            <span>·</span>
+                            <span>{{ count($task->steps ?? []) }} langkah</span>
+                            <span>·</span>
+                            <span>{{ count($task->donts ?? []) }} larangan</span>
                         </div>
                     </div>
                 </div>

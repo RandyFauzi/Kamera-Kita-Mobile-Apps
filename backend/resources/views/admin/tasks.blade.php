@@ -152,8 +152,6 @@
                     </p>
                     @if($hasFilter)
                         <a class="button" href="{{ route('admin.tasks', ['domain' => $selectedDomain]) }}">Reset Filter</a>
-                    @else
-                        <button type="button" class="primary" data-modal-open="modal-create-task">+ Buat Task {{ $domains[$selectedDomain] }}</button>
                     @endif
                 </div>
             @else
