@@ -55,7 +55,7 @@ void main() {
 
     await tester.tap(find.text('Portal Admin Pilot 1618'));
     await tester.pumpAndSettle();
-    expect(openPilotArgs, ['http://127.0.0.1:8000/admin']);
+    expect(openPilotArgs, ['https://mobile.kamerakita.com/admin']);
   });
 
   testWidgets('ProfileTab opens settings and account placeholders safely', (
@@ -148,6 +148,6 @@ void main() {
     await tester.tap(find.byTooltip('Portal Admin Pilot 1618'));
     await tester.pumpAndSettle();
 
-    expect(openPilotArgs, ['http://127.0.0.1:8000/admin']);
+    expect(openPilotArgs, ['https://mobile.kamerakita.com/admin']);
   });
 }

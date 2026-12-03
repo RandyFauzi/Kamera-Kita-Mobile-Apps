@@ -14,6 +14,8 @@ class TaskDefinition {
     required this.teamName,
     required this.steps,
     required this.donts,
+    this.domain,
+    this.description,
     this.videoPreviewUrl,
   });
 
@@ -25,6 +27,8 @@ class TaskDefinition {
   final String teamName;
   final List<String> steps;
   final List<String> donts;
+  final String? domain;
+  final String? description;
   final String? videoPreviewUrl;
 
   factory TaskDefinition.fromJson(Map<String, dynamic> json) {
@@ -38,6 +42,8 @@ class TaskDefinition {
       maxDurationMinutes:
           (json['max_duration_minutes'] as num?)?.toInt() ?? 20,
       teamName: (json['team_name'] ?? 'Pilot 1618 · KameraKita AI').toString(),
+      domain: json['domain']?.toString(),
+      description: json['description']?.toString(),
       videoPreviewUrl: json['video_preview_url'] as String?,
       steps: stepsRaw is List
           ? stepsRaw.map((e) => e.toString()).toList()

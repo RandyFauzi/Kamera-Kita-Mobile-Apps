@@ -70,7 +70,7 @@ class _MainScreenState extends State<MainScreen> {
   static Uri _adminPortalUri() {
     const endpoint = String.fromEnvironment(
       'API_BASE_URL',
-      defaultValue: 'http://127.0.0.1:8000/api',
+      defaultValue: 'https://mobile.kamerakita.com/api',
     );
     return Uri.parse(
       '${endpoint.replaceFirst(RegExp(r'/api/?$'), '')}/admin',
