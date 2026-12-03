@@ -3,7 +3,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'api_client.dart';
+import 'auth_screen.dart';
 import 'capture_theme.dart';
+import 'contributor_profile.dart';
 import 'legal_privacy.dart';
 import 'notification_settings.dart';
 import 'support_chat.dart';
@@ -518,6 +520,65 @@ class SettingsScreen extends StatelessWidget {
                   );
                 },
               ),
+              const SizedBox(height: 10),
+              ValueListenableBuilder<ContributorProfile>(
+                valueListenable: ContributorProfileRepository.notifier,
+                builder: (context, profile, _) {
+                  return Material(
+                    color: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(18),
+                      side: const BorderSide(color: brandLine),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      children: [
+                        ListTile(
+                          leading: const Icon(
+                            Icons.place_outlined,
+                            color: brandBlue,
+                          ),
+                          title: const Text(
+                            'Lokasi & Profil Kerja',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: Text(
+                            profile.summaryLabel,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: brandMuted,
+                            ),
+                          ),
+                          trailing: const Icon(
+                            Icons.chevron_right_rounded,
+                            color: brandMuted,
+                          ),
+                          onTap: () => showContributorProfileSheet(context),
+                        ),
+                        const Divider(height: 1, color: brandLine),
+                        SwitchListTile(
+                          secondary: const Icon(
+                            Icons.menu_book_outlined,
+                            color: brandBlue,
+                          ),
+                          title: const Text(
+                            'Panduan SOP Pra-Rekam',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: const Text(
+                            'Tampilkan pengingat sebelum membuka kamera',
+                            style: TextStyle(fontSize: 12.5, color: brandMuted),
+                          ),
+                          value: !profile.skipSop,
+                          onChanged: (show) => ContributorProfileRepository.save(
+                            profile.copyWith(skipSop: !show),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
               const SizedBox(height: 20),
               const Text(
                 'Hukum & Privasi',
@@ -703,6 +764,57 @@ class SettingsScreen extends StatelessWidget {
                     ),
                   ],
                 ),
+              ),
+              const SizedBox(height: 20),
+              ValueListenableBuilder<String?>(
+                valueListenable: ApiClient.instance.tokenNotifier,
+                builder: (context, token, _) {
+                  final loggedIn = token != null;
+                  return Material(
+                    color: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(18),
+                      side: const BorderSide(color: brandLine),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: ListTile(
+                      leading: Icon(
+                        loggedIn ? Icons.logout_rounded : Icons.login_rounded,
+                        color: loggedIn ? const Color(0xFFB91C1C) : brandBlue,
+                      ),
+                      title: Text(
+                        loggedIn ? 'Keluar' : 'Masuk / Daftar (Email OTP)',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color:
+                              loggedIn ? const Color(0xFFB91C1C) : brandInk,
+                        ),
+                      ),
+                      trailing: const Icon(
+                        Icons.chevron_right_rounded,
+                        color: brandMuted,
+                      ),
+                      onTap: () async {
+                        if (loggedIn) {
+                          await ApiClient.instance.logout();
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Berhasil keluar dari akun.'),
+                              ),
+                            );
+                          }
+                        } else {
+                          await Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => const AuthScreen(),
+                            ),
+                          );
+                        }
+                      },
+                    ),
+                  );
+                },
               ),
             ],
           ),

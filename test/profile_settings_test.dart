@@ -39,13 +39,18 @@ void main() {
     await tester.tap(find.byTooltip('Pengaturan'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Aplikasi & Keamanan'), findsOneWidget);
     final settingsList = find
         .descendant(
           of: find.byType(Scaffold).last,
           matching: find.byType(Scrollable),
         )
         .first;
+    await tester.scrollUntilVisible(
+      find.text('Aplikasi & Keamanan'),
+      200,
+      scrollable: settingsList,
+    );
+    expect(find.text('Aplikasi & Keamanan'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Versi Pilot 1618 · Schema V3.2'),
       200,

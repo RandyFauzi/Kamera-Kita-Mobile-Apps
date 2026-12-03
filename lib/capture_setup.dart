@@ -4,12 +4,12 @@ import 'package:flutter/material.dart';
 import 'clip_review.dart';
 import 'capture_theme.dart';
 import 'clear_glass.dart';
+import 'contributor_profile.dart';
 import 'language_settings.dart';
 import 'pre_record_sop.dart';
 import 'recording.dart';
 import 'task_catalog.dart';
 import 'task_detail.dart';
-import 'task_metadata.dart';
 
 class CaptureTasks extends StatefulWidget {
   const CaptureTasks({super.key, this.onOpenUpload});
@@ -45,30 +45,44 @@ class _CaptureTasksState extends State<CaptureTasks> {
     );
     if (!context.mounted || !startSop) return;
 
-    final config = await Navigator.push<PreRecordConfig>(
-      context,
-      MaterialPageRoute(builder: (_) => PreRecordSopFlow(task: selected)),
-    );
-    if (!context.mounted || config == null) return;
+    var profile = ContributorProfileRepository.notifier.value;
+    if (!profile.isComplete) {
+      final filled = await showContributorProfileSheet(
+        context,
+        initial: profile,
+        title: 'Lokasi & Profil Kerja',
+        submitLabel: 'Simpan & Lanjut',
+      );
+      if (!context.mounted || filled == null || !filled.isComplete) return;
+      profile = filled;
+    }
 
-    final task = await Navigator.push<Map<String, dynamic>>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => TaskForm(
-          initial: {
-            'task_id': selected.id,
-            'category': selected.category,
-            'task_name': selected.taskName,
-            'team_name': selected.teamName,
-            'auto_start': config.autoStart,
-            'auto_stop': config.autoStop,
-            'duration_limit_minutes': config.durationMinutes,
-          },
-          submitLabel: 'Lanjut ke SOP',
-        ),
-      ),
-    );
-    if (!context.mounted || task == null) return;
+    PreRecordConfig? config;
+    if (!profile.skipSop) {
+      config = await Navigator.push<PreRecordConfig>(
+        context,
+        MaterialPageRoute(builder: (_) => PreRecordSopFlow(task: selected)),
+      );
+      if (!context.mounted || config == null) return;
+      if (config.skipMistakesReminder) {
+        profile = profile.copyWith(skipSop: true);
+        await ContributorProfileRepository.save(profile);
+      }
+    }
+
+    final task = <String, dynamic>{
+      'task_id': selected.id,
+      'category': selected.category,
+      'task_name': selected.taskName,
+      'team_name': selected.teamName,
+      'auto_start': config?.autoStart ?? true,
+      'auto_stop': config?.autoStop ?? true,
+      'duration_limit_minutes':
+          config?.durationMinutes ?? selected.maxDurationMinutes,
+      ...profile.toJson(),
+      'narrated': false,
+    };
+    if (!context.mounted) return;
     await Navigator.push<void>(
       context,
       MaterialPageRoute(builder: (_) => _CaptureBrief(task: task)),
@@ -371,7 +385,38 @@ class _CaptureBriefState extends State<_CaptureBrief> {
               style: Theme.of(context).textTheme.headlineSmall,
             ),
             Text(widget.task['category'] as String),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
+            ValueListenableBuilder<ContributorProfile>(
+              valueListenable: ContributorProfileRepository.notifier,
+              builder: (context, profile, _) => Card(
+                child: ListTile(
+                  leading: const Icon(Icons.place_outlined, color: brandBlue),
+                  title: Text(
+                    profile.isComplete
+                        ? profile.summaryLabel
+                        : 'Profil kerja belum lengkap',
+                  ),
+                  subtitle: const Text('Lokasi & peran perekam aktif'),
+                  trailing: TextButton(
+                    onPressed: () async {
+                      final updated = await showContributorProfileSheet(
+                        context,
+                        initial: profile,
+                        title: 'Ubah Lokasi & Profil Kerja',
+                        submitLabel: 'Simpan',
+                      );
+                      if (updated != null && mounted) {
+                        setState(() {
+                          widget.task.addAll(updated.toJson());
+                        });
+                      }
+                    },
+                    child: const Text('Ubah'),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
             Card(
               child: Column(
                 children: [

@@ -4,11 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kamerakita_mobile/capture_setup.dart';
+import 'package:kamerakita_mobile/contributor_profile.dart';
 
 void main() {
   testWidgets(
     'Task and SOP gate the camera and a saved clip opens its result',
     (tester) async {
+      ContributorProfileRepository.notifier.value =
+          const ContributorProfile.empty();
       await tester.binding.setSurfaceSize(const Size(800, 1150));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       const channel = MethodChannel('kamerakita.ai/camera_sensor');
@@ -48,6 +51,18 @@ void main() {
       await tester.ensureVisible(find.text('Mulai Rekam'));
       await tester.tap(find.text('Mulai Rekam'));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('Negara perekaman'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Indonesia').last);
+      await tester.pumpAndSettle();
+      for (final (index, value) in ['Workshop', 'Carpenter'].indexed) {
+        final field = find.byType(TextFormField).at(index);
+        await tester.ensureVisible(field);
+        await tester.enterText(field, value);
+      }
+      await tester.ensureVisible(find.text('Simpan & Lanjut'));
+      await tester.tap(find.text('Simpan & Lanjut'));
+      await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('Saya mengerti'));
       await tester.tap(find.text('Saya mengerti'));
       await tester.pumpAndSettle();
@@ -60,18 +75,6 @@ void main() {
       expect(find.text('Berhenti pada'), findsOneWidget);
       await tester.ensureVisible(find.text('Mulai'));
       await tester.tap(find.text('Mulai'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Negara perekaman'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Indonesia').last);
-      await tester.pumpAndSettle();
-      for (final (index, value) in ['Workshop', 'Carpenter'].indexed) {
-        final field = find.byType(TextFormField).at(index);
-        await tester.ensureVisible(field);
-        await tester.enterText(field, value);
-      }
-      await tester.ensureVisible(find.text('Lanjut ke SOP'));
-      await tester.tap(find.text('Lanjut ke SOP'));
       await tester.pumpAndSettle();
       expect(find.text('SOP sebelum rekam'), findsOneWidget);
       expect(find.text('Buka kamera'), findsNothing);

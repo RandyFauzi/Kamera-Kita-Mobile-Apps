@@ -28,19 +28,24 @@ import com.example.kamerakita_mobile.sensors.SensorRecorder
 import com.example.kamerakita_mobile.storage.PrivateCaptureStorage
 import java.io.File
 import org.json.JSONObject
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : FlutterActivity() {
     private val METHOD_CHANNEL = "kamerakita.ai/camera_sensor"
     private val ORIENTATION_CHANNEL = "kamerakita.ai/orientation"
-    
+    private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
     private var orientationEventSink: EventChannel.EventSink? = null
     private lateinit var cameraManager: CameraManager
     private lateinit var sensorRecorder: SensorRecorder
     private lateinit var orientationManager: OrientationManager
     private lateinit var storage: PrivateCaptureStorage
+    private lateinit var encryptionManager: EncryptionManager
     private lateinit var episodeManager: EpisodeManager
     private lateinit var handAnalyzer: HandAnalyzer
     
@@ -62,7 +67,7 @@ class MainActivity : FlutterActivity() {
                 return@post
             }
             cameraManager.startCamera(view) { error ->
-                if (error == null) result.success(null)
+                if (error == null) result.success(cameraManager.getCameraCapabilities())
                 else result.error("CAMERA", error.message, null)
             }
         }
@@ -92,7 +97,7 @@ class MainActivity : FlutterActivity() {
             val uri = data?.data
             if (resultCode != RESULT_OK || uri == null) { result.success(null); return }
             val dir = requireNotNull(narrationDir)
-            kotlinx.coroutines.GlobalScope.launch(Dispatchers.IO) {
+            activityScope.launch(Dispatchers.IO) {
                 val version = java.util.UUID.randomUUID().toString()
                 val part = File(dir, "$version.part")
                 try {
@@ -104,9 +109,17 @@ class MainActivity : FlutterActivity() {
                     require(info["container"] == "video/mp4") { "Pilih video MP4" }
                     require((info["audio_tracks"] as Int) > 0) { "MP4 tidak memiliki trek audio" }
                     check(part.renameTo(File(dir, "$version.mp4"))) { "Gagal menyimpan versi narasi" }
-                    runOnUiThread { result.success(mapOf("version" to version, "specs" to info)) }
+                    withContext(Dispatchers.Main) {
+                        if (!isFinishing && !isDestroyed) {
+                            result.success(mapOf("version" to version, "specs" to info))
+                        }
+                    }
                 } catch (e: Exception) {
-                    runOnUiThread { result.error("IMPORT", e.message ?: "Impor gagal", null) }
+                    withContext(Dispatchers.Main) {
+                        if (!isFinishing && !isDestroyed) {
+                            result.error("IMPORT", e.message ?: "Impor gagal", null)
+                        }
+                    }
                 } finally { part.delete() }
             }
             return
@@ -117,7 +130,7 @@ class MainActivity : FlutterActivity() {
         val uri = data?.data
         if (resultCode != RESULT_OK || uri == null) { result.success(null); return }
         val dir = requireNotNull(consentDir)
-        kotlinx.coroutines.GlobalScope.launch(Dispatchers.IO) {
+        activityScope.launch(Dispatchers.IO) {
             var temporary: File? = null
             try {
                 val ext = when(contentResolver.getType(uri)) {
@@ -145,9 +158,13 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 check(part.renameTo(File(dir, "$id.$ext")))
-                runOnUiThread { result.success(true) }
+                withContext(Dispatchers.Main) {
+                    if (!isFinishing && !isDestroyed) result.success(true)
+                }
             } catch (e: Exception) {
-                runOnUiThread { result.error("CONSENT", e.message, null) }
+                withContext(Dispatchers.Main) {
+                    if (!isFinishing && !isDestroyed) result.error("CONSENT", e.message, null)
+                }
             } finally { temporary?.delete() }
         }
     }
@@ -166,8 +183,9 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         
         storage = PrivateCaptureStorage(this)
+        encryptionManager = EncryptionManager()
         episodeManager = EpisodeManager(
-            storage, KeystoreManager(), HashManager(), EncryptionManager()
+            storage, KeystoreManager(), HashManager(), encryptionManager
         )
         
         sensorRecorder = SensorRecorder(this)
@@ -228,6 +246,89 @@ class MainActivity : FlutterActivity() {
                         ActivityCompat.requestPermissions(this, REQUIRED_PERMISSIONS, REQUEST_CODE_PERMISSIONS)
                     }
                 }
+                "switchLens" -> {
+                    val wide = call.argument<Boolean>("wide") ?: true
+                    val view = previewView
+                    if (view == null) {
+                        result.error("PREVIEW", "Preview kamera tidak aktif", null)
+                    } else {
+                        view.post {
+                            cameraManager.switchLens(wide, view) { error ->
+                                if (error == null) result.success(cameraManager.getCameraCapabilities())
+                                else result.error("LENS", error.message, null)
+                            }
+                        }
+                    }
+                }
+                "setZoomRatio" -> {
+                    val ratio = call.argument<Double>("ratio")?.toFloat() ?: 1.0f
+                    cameraManager.setZoomRatio(ratio)
+                    result.success(cameraManager.getCameraCapabilities())
+                }
+                "saveSecureData" -> {
+                    val key = call.argument<String>("key")?.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                    val value = call.argument<String>("value")
+                    if (key.isNullOrEmpty() || value == null) {
+                        result.error("ARG", "Key/value tidak valid", null)
+                    } else {
+                        activityScope.launch(Dispatchers.IO) {
+                            try {
+                                val secureDir = File(filesDir, "secure").apply { mkdirs() }
+                                val tmp = File(secureDir, "$key.plain.tmp")
+                                val enc = File(secureDir, "$key.enc")
+                                tmp.writeText(value, Charsets.UTF_8)
+                                try {
+                                    encryptionManager.encryptFile(tmp, enc)
+                                } finally {
+                                    tmp.delete()
+                                }
+                                withContext(Dispatchers.Main) {
+                                    if (!isFinishing && !isDestroyed) result.success(true)
+                                }
+                            } catch (e: Exception) {
+                                withContext(Dispatchers.Main) {
+                                    if (!isFinishing && !isDestroyed) result.error("SECURE_SAVE", e.message, null)
+                                }
+                            }
+                        }
+                    }
+                }
+                "readSecureData" -> {
+                    val key = call.argument<String>("key")?.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                    if (key.isNullOrEmpty()) {
+                        result.success(null)
+                    } else {
+                        activityScope.launch(Dispatchers.IO) {
+                            try {
+                                val secureDir = File(filesDir, "secure")
+                                val enc = File(secureDir, "$key.enc")
+                                val out = if (enc.isFile) {
+                                    val tmp = File(cacheDir, "${java.util.UUID.randomUUID()}_$key.txt")
+                                    try {
+                                        encryptionManager.decryptFile(enc, tmp)
+                                        tmp.readText(Charsets.UTF_8)
+                                    } finally {
+                                        tmp.delete()
+                                    }
+                                } else null
+                                withContext(Dispatchers.Main) {
+                                    if (!isFinishing && !isDestroyed) result.success(out)
+                                }
+                            } catch (e: Exception) {
+                                withContext(Dispatchers.Main) {
+                                    if (!isFinishing && !isDestroyed) result.success(null)
+                                }
+                            }
+                        }
+                    }
+                }
+                "deleteSecureData" -> {
+                    val key = call.argument<String>("key")?.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                    if (!key.isNullOrEmpty()) {
+                        File(File(filesDir, "secure"), "$key.enc").delete()
+                    }
+                    result.success(true)
+                }
                 "openPilot" -> {
                     val uri = android.net.Uri.parse(call.arguments as String)
                     val local = uri.host in setOf("localhost","127.0.0.1","10.0.2.2")
@@ -240,6 +341,20 @@ class MainActivity : FlutterActivity() {
                         result.error("BROWSER","Browser tidak tersedia",null)
                     }
                 }
+                "appVersion" -> {
+                    try {
+                        val info = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                            packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+                        } else {
+                            @Suppress("DEPRECATION")
+                            packageManager.getPackageInfo(packageName, 0)
+                        }
+                        val code = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info)
+                        result.success("${info.versionName}+$code")
+                    } catch (e: Exception) {
+                        result.error("VERSION", e.message ?: "Gagal membaca versi aplikasi", null)
+                    }
+                }
                 "imuStatus" -> result.success(sensorRecorder.status())
                 "device" -> result.success(android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
                 "countries" -> result.success(java.util.Locale.getISOCountries().associateWith {
@@ -247,20 +362,99 @@ class MainActivity : FlutterActivity() {
                 })
                 "inspect" -> {
                     val id = java.util.UUID.fromString(call.argument<String>("id")).toString()
-                    kotlinx.coroutines.GlobalScope.launch(Dispatchers.IO) {
+                    activityScope.launch(Dispatchers.IO) {
+                        val tempFiles = mutableListOf<File>()
                         try {
-                            val info = com.example.kamerakita_mobile.episode.Mp4Inspector.inspect(File(File(recordingsDir, id), "video.mp4"))
-                            runOnUiThread { result.success(info) }
+                            val video = resolveClipFile(File(recordingsDir, id), "video.mp4", tempFiles)
+                                ?: error("Video tidak ditemukan")
+                            val info = com.example.kamerakita_mobile.episode.Mp4Inspector.inspect(video)
+                            withContext(Dispatchers.Main) {
+                                if (!isFinishing && !isDestroyed) result.success(info)
+                            }
                         } catch (e: Exception) {
-                            runOnUiThread { result.error("INSPECT", "MP4 tidak dapat diperiksa", null) }
+                            withContext(Dispatchers.Main) {
+                                if (!isFinishing && !isDestroyed) result.error("INSPECT", "MP4 tidak dapat diperiksa", null)
+                            }
+                        } finally {
+                            tempFiles.forEach { it.delete() }
                         }
                     }
+                }
+                "inspectImu" -> {
+                    val id = java.util.UUID.fromString(call.argument<String>("id")).toString()
+                    activityScope.launch(Dispatchers.IO) {
+                        val tempFiles = mutableListOf<File>()
+                        try {
+                            val csv = resolveClipFile(File(recordingsDir, id), "imu.csv", tempFiles)
+                            val counts = if (csv == null) mapOf("ACCEL" to 0, "GYRO" to 0) else countImuSamples(csv)
+                            withContext(Dispatchers.Main) {
+                                if (!isFinishing && !isDestroyed) result.success(counts)
+                            }
+                        } catch (e: Exception) {
+                            withContext(Dispatchers.Main) {
+                                if (!isFinishing && !isDestroyed) result.success(emptyMap<String, Int>())
+                            }
+                        } finally {
+                            tempFiles.forEach { it.delete() }
+                        }
+                    }
+                }
+                "prepareUploadFiles" -> {
+                    val id = java.util.UUID.fromString(call.argument<String>("id")).toString()
+                    activityScope.launch(Dispatchers.IO) {
+                        try {
+                            val clipDir = File(recordingsDir, id)
+                            val uploadCacheDir = File(cacheDir, "upload/$id")
+                            val plainVideo = File(clipDir, "video.mp4")
+                            val encVideo = File(clipDir, "video.mp4.enc")
+                            val videoPath = when {
+                                plainVideo.isFile -> plainVideo.path
+                                encVideo.isFile -> {
+                                    uploadCacheDir.mkdirs()
+                                    val out = File(uploadCacheDir, "video.mp4")
+                                    encryptionManager.decryptFile(encVideo, out)
+                                    out.path
+                                }
+                                else -> null
+                            }
+                            val plainImu = File(clipDir, "imu.csv")
+                            val encImu = File(clipDir, "imu.csv.enc")
+                            val imuPath = when {
+                                plainImu.isFile -> plainImu.path
+                                encImu.isFile -> {
+                                    uploadCacheDir.mkdirs()
+                                    val out = File(uploadCacheDir, "imu.csv")
+                                    encryptionManager.decryptFile(encImu, out)
+                                    out.path
+                                }
+                                else -> null
+                            }
+                            withContext(Dispatchers.Main) {
+                                if (!isFinishing && !isDestroyed) {
+                                    result.success(mapOf("video_path" to videoPath, "imu_path" to imuPath))
+                                }
+                            }
+                        } catch (e: Exception) {
+                            withContext(Dispatchers.Main) {
+                                if (!isFinishing && !isDestroyed) {
+                                    result.error("PREPARE_UPLOAD", e.message ?: "Gagal menyiapkan berkas unggahan", null)
+                                }
+                            }
+                        }
+                    }
+                }
+                "cleanupUploadFiles" -> {
+                    val id = java.util.UUID.fromString(call.argument<String>("id")).toString()
+                    File(cacheDir, "upload/$id").deleteRecursively()
+                    result.success(null)
                 }
                 "importNarration" -> {
                     if (narrationResult != null) { result.error("BUSY", "Pemilih video aktif", null); return@setMethodCallHandler }
                     val id = java.util.UUID.fromString(call.argument<String>("id")).toString()
                     val clip = File(recordingsDir, id)
-                    if (!File(clip, "video.mp4").isFile) { result.error("SOURCE", "Video asli tidak tersedia", null); return@setMethodCallHandler }
+                    if (!File(clip, "video.mp4").isFile && !File(clip, "video.mp4.enc").isFile) {
+                        result.error("SOURCE", "Video asli tidak tersedia", null); return@setMethodCallHandler
+                    }
                     narrationDir = File(clip, "narration")
                     narrationResult = result
                     try {
@@ -286,27 +480,70 @@ class MainActivity : FlutterActivity() {
                     startActivityForResult(intent, 42)
                 }
                 "history" -> result.success(recordingsDir.listFiles().orEmpty()
-                    .map { File(it, "video.mp4") }.filter { it.isFile }
-                    .sortedByDescending { it.lastModified() }
-                     .map { video ->
-                        val dir = video.parentFile!!
+                    .mapNotNull { dir ->
+                        val plain = File(dir, "video.mp4")
+                        val enc = File(dir, "video.mp4.enc")
+                        when {
+                            plain.isFile -> Pair(dir, plain)
+                            enc.isFile -> Pair(dir, enc)
+                            else -> null
+                        }
+                    }
+                    .sortedByDescending { it.second.lastModified() }
+                    .map { (dir, video) ->
                         val taskName = runCatching { JSONObject(File(dir, "metadata.json").readText()).optString("task_name") }.getOrNull()
-                        mapOf("id" to dir.name, "time" to video.lastModified(), "directory" to dir.path, "task" to taskName)
+                        val manifestJson = runCatching { JSONObject(File(dir, "manifest.json").readText()) }.getOrNull()
+                        val durationNs = manifestJson?.optJSONObject("episode")?.optLong("video_duration_ns", 0L) ?: 0L
+                        val reviewJson = runCatching { JSONObject(File(dir, "review.json").readText()) }.getOrNull()
+                        val uploaded = reviewJson?.optBoolean("uploaded", false) ?: false
+                        val localResult = reviewJson?.optString("local_result", "")?.ifEmpty { null }
+                        mapOf(
+                            "id" to dir.name,
+                            "time" to video.lastModified(),
+                            "directory" to dir.path,
+                            "task" to taskName,
+                            "duration_ms" to (durationNs / 1_000_000L),
+                            "uploaded" to uploaded,
+                            "local_result" to localResult
+                        )
                     })
                 "play" -> {
                     val id = java.util.UUID.fromString(call.argument<String>("id")).toString()
-                    val video = VideoView(this)
-                    val controller = MediaController(this)
-                    video.setMediaController(controller)
                     val version = call.argument<String>("version")
-                    val relative = if (version == null) "video.mp4" else "narration/${java.util.UUID.fromString(version)}.mp4"
-                    val selected = File(File(recordingsDir, id), relative)
-                    if (!selected.isFile) { result.error("MISSING", "Video tidak tersedia", null); return@setMethodCallHandler }
-                    video.setVideoPath(selected.path)
-                    AlertDialog.Builder(this).setView(video).setPositiveButton("Tutup", null)
-                        .create().apply { setOnDismissListener { video.stopPlayback() }; show() }
-                    video.start()
-                    result.success(null)
+                    val clipDir = File(recordingsDir, id)
+                    activityScope.launch(Dispatchers.IO) {
+                        val tempFiles = mutableListOf<File>()
+                        val selected = if (version == null) {
+                            resolveClipFile(clipDir, "video.mp4", tempFiles)
+                        } else {
+                            File(clipDir, "narration/${java.util.UUID.fromString(version)}.mp4").takeIf { it.isFile }
+                        }
+                        withContext(Dispatchers.Main) {
+                            if (isFinishing || isDestroyed) {
+                                tempFiles.forEach { it.delete() }
+                                return@withContext
+                            }
+                            if (selected == null || !selected.isFile) {
+                                tempFiles.forEach { it.delete() }
+                                result.error("MISSING", "Video tidak tersedia", null)
+                                return@withContext
+                            }
+                            val video = VideoView(this@MainActivity)
+                            val controller = MediaController(this@MainActivity)
+                            video.setMediaController(controller)
+                            video.setVideoPath(selected.path)
+                            AlertDialog.Builder(this@MainActivity).setView(video).setPositiveButton("Tutup", null)
+                                .create().apply {
+                                    setOnDismissListener {
+                                        video.stopPlayback()
+                                        tempFiles.forEach { it.delete() }
+                                    }
+                                    show()
+                                }
+                            video.start()
+                            result.success(null)
+                        }
+                    }
                 }
                 "getOrientation" -> {
                     result.success(orientationManager.currentState)
@@ -377,8 +614,8 @@ class MainActivity : FlutterActivity() {
                                     "perception" to handScore
                                 ) as Map<String, Any?>
 
-                                // Phase 15: Run Heavy IO off Main Thread using Coroutines
-                                kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                // Phase 15: Run Heavy IO off Main Thread using lifecycle-bound CoroutineScope
+                                activityScope.launch(Dispatchers.IO) {
                                     try {
                                         val saved = File(dir, "video.mp4")
                                         check(videoFile.renameTo(saved)) { "Gagal menyimpan MP4" }
@@ -387,12 +624,16 @@ class MainActivity : FlutterActivity() {
                                         )
                                         val jsonStr = org.json.JSONObject(finalPayload).toString()
                                         File(dir, "manifest.json").writeText(jsonStr)
-                                        runOnUiThread {
-                                            finishCapture(mapOf("id" to sessionId, "directory" to dir.path), null)
+                                        withContext(Dispatchers.Main) {
+                                            if (!isFinishing && !isDestroyed) {
+                                                finishCapture(mapOf("id" to sessionId, "directory" to dir.path), null)
+                                            }
                                         }
                                     } catch (e: Exception) {
-                                        runOnUiThread {
-                                            finishCapture(null, e.message ?: "Gagal menyimpan metadata")
+                                        withContext(Dispatchers.Main) {
+                                            if (!isFinishing && !isDestroyed) {
+                                                finishCapture(null, e.message ?: "Gagal menyimpan metadata")
+                                            }
                                         }
                                     }
                                 }
@@ -439,8 +680,50 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun resolveClipFile(clipDir: File, fileName: String, tempFiles: MutableList<File>): File? {
+        val plain = File(clipDir, fileName)
+        if (plain.isFile) return plain
+        val encrypted = File(clipDir, "$fileName.enc")
+        if (!encrypted.isFile) return null
+        val decryptDir = File(cacheDir, "decrypted").apply { mkdirs() }
+        val temp = File(decryptDir, "${java.util.UUID.randomUUID()}_$fileName")
+        encryptionManager.decryptFile(encrypted, temp)
+        tempFiles.add(temp)
+        return temp
+    }
+
+    private fun countImuSamples(csv: File): Map<String, Int> {
+        var accel = 0
+        var gyro = 0
+        val last = mutableMapOf<String, Long>()
+        var header = true
+        csv.bufferedReader(Charsets.UTF_8).useLines { lines ->
+            for (line in lines) {
+                if (header) {
+                    if (line.trim() != "timestamp,sensor,x,y,z") return emptyMap()
+                    header = false
+                    continue
+                }
+                val fields = line.split(',')
+                if (fields.size != 5) return emptyMap()
+                val sensor = fields[1]
+                if (sensor != "ACCEL" && sensor != "GYRO") return emptyMap()
+                val ts = fields[0].toLongOrNull() ?: return emptyMap()
+                if (ts <= (last[sensor] ?: 0L)) return emptyMap()
+                for (i in 2..4) {
+                    val v = fields[i].toDoubleOrNull() ?: return emptyMap()
+                    if (!v.isFinite()) return emptyMap()
+                }
+                last[sensor] = ts
+                if (sensor == "ACCEL") accel++ else gyro++
+            }
+        }
+        return mapOf("ACCEL" to accel, "GYRO" to gyro)
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        activityScope.cancel()
         displayManager.unregisterDisplayListener(displayListener)
         orientationManager.stop()
         cameraManager.close()

@@ -27,6 +27,12 @@ class EpisodeManager(
         
         val keyInfo = keystoreManager.getOrCreateKeyInfo()
         
+        val encryptedVideo = File(videoFile.parentFile, "video.mp4.enc")
+        val encryptedImu = File(imuFile.parentFile, "imu.csv.enc")
+        encryptionManager.encryptFile(videoFile, encryptedVideo)
+        encryptionManager.encryptFile(imuFile, encryptedImu)
+        storage.cleanupTempFiles(videoFile, imuFile)
+
         val baseManifest = mutableMapOf<String, Any?>(
             "schema_version" to "3.2",
             "episode" to mapOf(
@@ -42,7 +48,11 @@ class EpisodeManager(
                 "strongbox" to keyInfo["strongbox"],
                 "play_integrity_status" to "NOT_CONFIGURED"
             ),
-            "storage" to mapOf("encrypted" to false) // Phase 1 assumes raw until Phase 14
+            "storage" to mapOf(
+                "encrypted" to true,
+                "cipher" to "AES-256-GCM",
+                "keystore_alias" to "KameraKitaDataKey"
+            )
         )
         
         // 1. Construct canonical manifest without signature block

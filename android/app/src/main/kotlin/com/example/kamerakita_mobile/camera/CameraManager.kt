@@ -36,9 +36,101 @@ class CameraManager(
     var actualFpsRequested: Int = 30
     var isOisSupported: Boolean? = null
     var actualIntrinsicsMap: MutableMap<String, Any?> = mutableMapOf()
+    var handTrackingAvailable: Boolean = false
 
+    // Wide / Zoom capabilities
+    var hasWideLens: Boolean = false
+        private set
+    var wideMode: String = "none" // "zoom", "physical", "none"
+        private set
+    var minZoomRatio: Float = 1.0f
+        private set
+    var maxZoomRatio: Float = 1.0f
+        private set
+    var currentZoomRatio: Float = 1.0f
+        private set
+    var wideLabel: String = "0.5x"
+        private set
+    var isUsingWide: Boolean = false
+        private set
+
+    private var wideCameraSelector: CameraSelector? = null
+    private val normalCameraSelector: CameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
     private var bindingGeneration = 0
     private var provider: ProcessCameraProvider? = null
+
+    fun getCameraCapabilities(): Map<String, Any?> = mapOf(
+        "has_wide" to hasWideLens,
+        "wide_mode" to wideMode,
+        "wide_label" to wideLabel,
+        "min_zoom" to minZoomRatio.toDouble(),
+        "max_zoom" to maxZoomRatio.toDouble(),
+        "current_zoom" to currentZoomRatio.toDouble(),
+        "is_wide" to isUsingWide,
+        "hand_tracking_available" to handTrackingAvailable,
+    )
+
+    fun setZoomRatio(ratio: Float): Float {
+        val clamped = ratio.coerceIn(minZoomRatio, maxZoomRatio)
+        currentCamera?.cameraControl?.setZoomRatio(clamped)
+        currentZoomRatio = clamped
+        if (wideMode == "zoom") {
+            isUsingWide = clamped < 0.95f
+        }
+        return clamped
+    }
+
+    fun switchLens(wide: Boolean, view: PreviewView, onReady: (Throwable?) -> Unit) {
+        if (wideMode == "zoom") {
+            setZoomRatio(if (wide) minZoomRatio else 1.0f)
+            onReady(null)
+            return
+        }
+        if (wideMode == "physical") {
+            startCamera(view, preferWide = wide, onReady = onReady)
+            return
+        }
+        onReady(null)
+    }
+
+    @SuppressLint("UnsafeOptInUsageError")
+    private fun detectPhysicalWideSelector(cameraProvider: ProcessCameraProvider) {
+        val backInfos = cameraProvider.availableCameraInfos.filter { info ->
+            Camera2CameraInfo.from(info).getCameraCharacteristic(CameraCharacteristics.LENS_FACING) ==
+                CameraCharacteristics.LENS_FACING_BACK
+        }
+        if (backInfos.size <= 1) return
+
+        var defaultFocal: Float? = null
+        var smallestFocal: Float? = null
+        var wideCameraId: String? = null
+
+        for (info in backInfos) {
+            val c2 = Camera2CameraInfo.from(info)
+            val focal = c2.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                ?.firstOrNull() ?: continue
+            if (defaultFocal == null) defaultFocal = focal
+            if (smallestFocal == null || focal < smallestFocal) {
+                smallestFocal = focal
+                wideCameraId = c2.cameraId
+            }
+        }
+
+        if (defaultFocal != null && smallestFocal != null && wideCameraId != null &&
+            smallestFocal < defaultFocal * 0.85f
+        ) {
+            val targetId = wideCameraId
+            wideCameraSelector = CameraSelector.Builder()
+                .addCameraFilter { infos ->
+                    infos.filter { Camera2CameraInfo.from(it).cameraId == targetId }
+                }
+                .build()
+            hasWideLens = true
+            wideMode = "physical"
+            val approxRatio = (smallestFocal / defaultFocal).coerceIn(0.4f, 0.8f)
+            wideLabel = "${String.format(java.util.Locale.US, "%.1f", approxRatio)}x"
+        }
+    }
 
     fun releasePreview() {
         bindingGeneration++
@@ -48,7 +140,7 @@ class CameraManager(
     }
 
     @SuppressLint("UnsafeOptInUsageError")
-    fun startCamera(view: PreviewView, onReady: (Throwable?) -> Unit) {
+    fun startCamera(view: PreviewView, preferWide: Boolean = true, onReady: (Throwable?) -> Unit) {
         val generation = ++bindingGeneration
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
         cameraProviderFuture.addListener({
@@ -56,6 +148,10 @@ class CameraManager(
                 check(generation == bindingGeneration) { "Preview kamera sudah ditutup" }
                 val cameraProvider = cameraProviderFuture.get()
                 provider = cameraProvider
+
+                if (wideMode == "none") {
+                    detectPhysicalWideSelector(cameraProvider)
+                }
 
                 val previewBuilder = Preview.Builder()
 
@@ -72,7 +168,12 @@ class CameraManager(
                 }
 
                 val recorder = Recorder.Builder()
-                    .setQualitySelector(QualitySelector.from(Quality.FHD))
+                    .setQualitySelector(
+                        QualitySelector.from(
+                            Quality.FHD,
+                            FallbackStrategy.higherQualityOrLowerThan(Quality.FHD)
+                        )
+                    )
                     .build()
                 videoCapture = VideoCapture.withOutput(recorder)
 
@@ -87,31 +188,65 @@ class CameraManager(
                     }
                 }
 
-                val cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
+                val usePhysicalWide = preferWide && wideMode == "physical" && wideCameraSelector != null
+                val cameraSelector = if (usePhysicalWide) wideCameraSelector!! else normalCameraSelector
 
                 cameraProvider.unbindAll()
-                
+
                 val useCases = mutableListOf<UseCase>(cameraPreview, videoCapture!!)
                 if (imageAnalysis != null) useCases.add(imageAnalysis)
-                
-                currentCamera = cameraProvider.bindToLifecycle(
-                    lifecycleOwner, cameraSelector, *useCases.toTypedArray()
-                )
 
-                // Extract Metadata
+                currentCamera = try {
+                    handTrackingAvailable = imageAnalysis != null
+                    cameraProvider.bindToLifecycle(
+                        lifecycleOwner, cameraSelector, *useCases.toTypedArray()
+                    )
+                } catch (e: IllegalArgumentException) {
+                    // Fallback: some devices cannot bind Preview + VideoCapture + ImageAnalysis simultaneously
+                    cameraProvider.unbindAll()
+                    handTrackingAvailable = false
+                    cameraProvider.bindToLifecycle(
+                        lifecycleOwner, cameraSelector, cameraPreview, videoCapture!!
+                    )
+                }
+
+                // Extract Metadata & Zoom/Wide capabilities
                 val cameraInfo = currentCamera!!.cameraInfo
                 val camera2Info = Camera2CameraInfo.from(cameraInfo)
                 actualSensorOrientation = cameraInfo.sensorRotationDegrees
-                
+
+                val zoomState = cameraInfo.zoomState.value
+                if (zoomState != null) {
+                    minZoomRatio = zoomState.minZoomRatio
+                    maxZoomRatio = zoomState.maxZoomRatio
+                    if (minZoomRatio < 0.95f) {
+                        hasWideLens = true
+                        wideMode = "zoom"
+                        wideLabel = "${String.format(java.util.Locale.US, "%.1f", minZoomRatio)}x"
+                        if (preferWide) {
+                            currentCamera!!.cameraControl.setZoomRatio(minZoomRatio)
+                            currentZoomRatio = minZoomRatio
+                            isUsingWide = true
+                        } else {
+                            currentCamera!!.cameraControl.setZoomRatio(1.0f)
+                            currentZoomRatio = 1.0f
+                            isUsingWide = false
+                        }
+                    } else {
+                        currentZoomRatio = zoomState.zoomRatio
+                        isUsingWide = usePhysicalWide
+                    }
+                }
+
                 val availableOis = camera2Info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
                 isOisSupported = availableOis?.contains(CameraCharacteristics.LENS_OPTICAL_STABILIZATION_MODE_ON) ?: false
-                
+
                 // Priority 3: Intrinsics
                 val focalLengths = camera2Info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
                 val activeArray = camera2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
                 val physicalSize = camera2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
                 val intrinsicsCalib = camera2Info.getCameraCharacteristic(CameraCharacteristics.LENS_INTRINSIC_CALIBRATION)
-                
+
                 actualIntrinsicsMap = mutableMapOf<String, Any?>()
                 actualIntrinsicsMap["focal_length_mm"] = focalLengths?.firstOrNull()
                 actualIntrinsicsMap["active_array_width"] = activeArray?.width()
@@ -121,7 +256,6 @@ class CameraManager(
                 actualIntrinsicsMap["intrinsics"] = intrinsicsCalib?.toList()
                 actualIntrinsicsMap["intrinsics_status"] = if (intrinsicsCalib != null) "AVAILABLE" else "UNAVAILABLE"
 
-
                 actualResolution = cameraPreview.resolutionInfo?.resolution.toString()
                 onReady(null)
             } catch (exc: Exception) {
@@ -129,8 +263,6 @@ class CameraManager(
             }
 
         }, ContextCompat.getMainExecutor(context))
-
-
     }
 
     fun updatePreviewRotation(rotation: Int) {

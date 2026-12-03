@@ -19,7 +19,7 @@ class RecordTab extends StatefulWidget {
 }
 
 const _camera = MethodChannel('kamerakita.ai/camera_sensor');
-final _historyRevision = ValueNotifier<int>(0);
+final historyRevision = ValueNotifier<int>(0);
 
 class RecordingHistory extends StatelessWidget {
   const RecordingHistory({super.key});
@@ -29,7 +29,7 @@ class RecordingHistory extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const KameraKitaBrandTitle(section: 'Riwayat')),
       body: ValueListenableBuilder<int>(
-        valueListenable: _historyRevision,
+        valueListenable: historyRevision,
         builder: (context, revision, _) => FutureBuilder<List<dynamic>?>(
           future: kIsWeb
               ? Future.value([
@@ -120,7 +120,7 @@ class RecordingHistory extends StatelessWidget {
                             ),
                           ),
                         );
-                        _historyRevision.value++;
+                        historyRevision.value++;
                       },
                     ),
                     onTap: () async {
@@ -203,6 +203,43 @@ class _RecordTabState extends State<RecordTab> {
   int countdown = 0;
   String? cameraError;
 
+  bool hasWide = false;
+  bool isWide = false;
+  String wideLabel = '0.5x';
+  String wideMode = 'none';
+  double currentZoom = 1.0;
+
+  void _applyCameraCapabilities(Map<String, dynamic>? caps) {
+    if (caps == null) return;
+    hasWide = caps['has_wide'] == true;
+    isWide = caps['is_wide'] == true;
+    wideLabel = (caps['wide_label'] as String?) ?? '0.5x';
+    wideMode = (caps['wide_mode'] as String?) ?? 'none';
+    currentZoom = (caps['current_zoom'] as num?)?.toDouble() ?? 1.0;
+  }
+
+  Future<void> _switchLens(bool wide) async {
+    if (busy || (recording && wideMode == 'physical')) return;
+    setState(() => busy = true);
+    try {
+      final caps = await _camera.invokeMapMethod<String, dynamic>(
+        'switchLens',
+        {'wide': wide},
+      );
+      if (mounted) {
+        setState(() => _applyCameraCapabilities(caps));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal mengganti lensa: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -231,9 +268,15 @@ class _RecordTabState extends State<RecordTab> {
   Future<void> startPreview() async {
     setState(() => cameraError = null);
     try {
-      await _camera.invokeMethod('startCamera');
+      final raw = await _camera.invokeMethod<dynamic>('startCamera');
+      final caps = raw is Map ? Map<String, dynamic>.from(raw) : null;
       await refreshImu();
-      if (mounted) setState(() => ready = true);
+      if (mounted) {
+        setState(() {
+          _applyCameraCapabilities(caps);
+          ready = true;
+        });
+      }
     } catch (e) {
       if (mounted) setState(() => cameraError = e.toString());
     }
@@ -285,7 +328,7 @@ class _RecordTabState extends State<RecordTab> {
         ).showSnackBar(SnackBar(content: Text('Gagal memproses rekaman: $e')));
       }
     } finally {
-      if (stopping) _historyRevision.value++;
+      if (stopping) historyRevision.value++;
       if (mounted) {
         setState(() {
           countdown = 0;
@@ -410,18 +453,99 @@ class _RecordTabState extends State<RecordTab> {
                               onPressed: startPreview,
                               child: const Text('Coba lagi'),
                             )
-                          : RecordingButton(
-                              ready: ready && sensorsReady,
-                              busy: busy,
-                              recording: recording,
-                              landscape: landscape,
-                              onPressed: toggleRecording,
+                          : Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (ready && hasWide) ...[
+                                  Container(
+                                    padding: const EdgeInsets.all(4),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xCC0F172A),
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(
+                                        color: Colors.white24,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        _LensChip(
+                                          label: wideLabel,
+                                          selected: isWide,
+                                          enabled:
+                                              !busy &&
+                                              !(recording &&
+                                                  wideMode == 'physical'),
+                                          onTap: () => _switchLens(true),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        _LensChip(
+                                          label: '1x',
+                                          selected: !isWide,
+                                          enabled:
+                                              !busy &&
+                                              !(recording &&
+                                                  wideMode == 'physical'),
+                                          onTap: () => _switchLens(false),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                ],
+                                RecordingButton(
+                                  ready: ready && sensorsReady,
+                                  busy: busy,
+                                  recording: recording,
+                                  landscape: landscape,
+                                  onPressed: toggleRecording,
+                                ),
+                              ],
                             ),
                     ),
                   ],
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LensChip extends StatelessWidget {
+  const _LensChip({
+    required this.label,
+    required this.selected,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: enabled ? onTap : null,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+        decoration: BoxDecoration(
+          color: selected ? Colors.amberAccent : Colors.transparent,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w800,
+            color: selected
+                ? const Color(0xFF0F172A)
+                : (enabled ? Colors.white : Colors.white38),
           ),
         ),
       ),

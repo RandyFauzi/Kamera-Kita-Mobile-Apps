@@ -8,6 +8,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'api_client.dart';
+import 'auth_screen.dart';
+import 'recording.dart';
 import 'task_metadata.dart';
 import 'narration.dart';
 
@@ -99,8 +101,16 @@ class _ClipReviewState extends State<ClipReview> {
   }
 
   Future<void> load() async {
-    imuCounts = await inspectImu(file('imu.csv'))
-        .catchError((Object _) => <String, int>{});
+    final plainImu = file('imu.csv');
+    if (await plainImu.exists()) {
+      imuCounts = await inspectImu(plainImu)
+          .catchError((Object _) => <String, int>{});
+    } else {
+      imuCounts = (await clipChannel
+              .invokeMapMethod<String, int>('inspectImu', {'id': widget.id})
+              .catchError((Object _) => null)) ??
+          <String, int>{};
+    }
     metadata = await read('metadata.json');
     review = await read('review.json');
     final saved = await read('narrations.json');
@@ -224,6 +234,15 @@ class _ClipReviewState extends State<ClipReview> {
     final client = await ArchiveSession.connect(context);
     if (client == null) return;
     final specs = outputSpecs;
+    final prepared = await clipChannel
+        .invokeMapMethod<String, dynamic>('prepareUploadFiles', {
+          'id': widget.id,
+        })
+        .catchError((Object _) => null);
+    final videoPath =
+        prepared?['video_path'] as String? ?? file('video.mp4').path;
+    final imuPath = prepared?['imu_path'] as String?;
+    final imuFile = imuPath != null ? File(imuPath) : file('imu.csv');
     final fields = <String, dynamic>{
       'clip_id': widget.id,
       'metadata': jsonEncode({
@@ -259,11 +278,11 @@ class _ClipReviewState extends State<ClipReview> {
           contentType: DioMediaType('video', 'mp4'),
         ),
       'video': await MultipartFile.fromFile(
-        file('video.mp4').path,
+        videoPath,
         contentType: DioMediaType('video', 'mp4'),
       ),
-      if (await file('imu.csv').exists())
-        'sensor': await MultipartFile.fromFile(file('imu.csv').path),
+      if (await imuFile.exists())
+        'sensor': await MultipartFile.fromFile(imuFile.path),
       if (await file('manifest.json').exists())
         'manifest': await MultipartFile.fromFile(file('manifest.json').path),
       if (review['other_people'] == true)
@@ -283,6 +302,8 @@ class _ClipReviewState extends State<ClipReview> {
           (version != null && response.data['narration_sha256'] == null)) {
         throw StateError('Respons arsip tidak sesuai');
       }
+      await update('uploaded', true);
+      historyRevision.value++;
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -293,6 +314,10 @@ class _ClipReviewState extends State<ClipReview> {
     } on DioException catch (e) {
       if (e.response?.statusCode == 401) ApiClient.instance.clearSession();
       rethrow;
+    } finally {
+      await clipChannel
+          .invokeMethod<void>('cleanupUploadFiles', {'id': widget.id})
+          .catchError((Object _) {});
     }
   }
 
@@ -554,42 +579,11 @@ class _ClipReviewState extends State<ClipReview> {
 class ArchiveSession {
   static Future<Dio?> connect(BuildContext context) async {
     if (ApiClient.instance.isAuthenticated) return ApiClient.instance.dio;
-    String email = '', password = '';
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Masuk ke arsip mitra'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                decoration: const InputDecoration(labelText: 'Email'),
-                keyboardType: TextInputType.emailAddress,
-                onChanged: (v) => email = v.trim(),
-              ),
-              TextField(
-                decoration: const InputDecoration(labelText: 'Kata sandi'),
-                obscureText: true,
-                onChanged: (v) => password = v,
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Batal'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Masuk'),
-          ),
-        ],
-      ),
+    final ok = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => const AuthScreen()),
     );
-    if (ok != true) return null;
-    await ApiClient.instance.login(email, password);
+    if (ok != true || !ApiClient.instance.isAuthenticated) return null;
     return ApiClient.instance.dio;
   }
 }

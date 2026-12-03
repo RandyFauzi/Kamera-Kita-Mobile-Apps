@@ -1,5 +1,10 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+import 'pusher_service.dart';
 
 class ApiClient {
   ApiClient._();
@@ -66,6 +71,99 @@ class ApiClient {
     return client;
   }
 
+  static const _secureChannel = MethodChannel('kamerakita.ai/camera_sensor');
+  static const _sessionKey = 'auth_session';
+
+  Future<void> restoreSession({Dio? client}) async {
+    if (kIsWeb) return;
+    try {
+      final raw = await _secureChannel.invokeMethod<String>('readSecureData', {
+        'key': _sessionKey,
+      });
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map || decoded['token'] is! String) return;
+      tokenNotifier.value = decoded['token'] as String;
+      final rawUser = decoded['user'];
+      userNotifier.value = rawUser is Map
+          ? Map<String, dynamic>.from(rawUser)
+          : null;
+      await PusherService.instance.connectIfAuthenticated();
+      if (client != null || !kIsWeb) {
+        // Best-effort refresh user profile in background.
+        try {
+          final res = await (client ?? dio).get<dynamic>('/mobile/me');
+          if (res.data is Map && res.data['user'] is Map) {
+            userNotifier.value = Map<String, dynamic>.from(
+              res.data['user'] as Map,
+            );
+            await _persistSession();
+          }
+        } catch (_) {}
+      }
+    } catch (_) {
+      // Ignore in widget tests without native handler.
+    }
+  }
+
+  Future<void> _persistSession() async {
+    if (kIsWeb || tokenNotifier.value == null) return;
+    try {
+      await _secureChannel.invokeMethod<bool>('saveSecureData', {
+        'key': _sessionKey,
+        'value': jsonEncode({
+          'token': tokenNotifier.value,
+          'user': userNotifier.value,
+        }),
+      });
+    } catch (_) {
+      // Ignore in widget tests.
+    }
+  }
+
+  Future<Map<String, dynamic>> requestEmailOtp(
+    String email, {
+    Dio? client,
+  }) async {
+    final api = client ?? dio;
+    final response = await api.post<dynamic>(
+      '/mobile/auth/otp/send',
+      data: {'email': email.trim().toLowerCase()},
+    );
+    final data = response.data;
+    if (data is Map) return Map<String, dynamic>.from(data);
+    return {'sent': true};
+  }
+
+  Future<Map<String, dynamic>?> verifyEmailOtp(
+    String email,
+    String code, {
+    String? name,
+    Dio? client,
+  }) async {
+    final api = client ?? dio;
+    final response = await api.post<dynamic>(
+      '/mobile/auth/otp/verify',
+      data: {
+        'email': email.trim().toLowerCase(),
+        'code': code.trim(),
+        if (name != null && name.trim().isNotEmpty) 'name': name.trim(),
+      },
+    );
+    final data = response.data;
+    if (data is! Map || data['token'] is! String) {
+      throw StateError('Respons verifikasi OTP tidak valid');
+    }
+    tokenNotifier.value = data['token'] as String;
+    final rawUser = data['user'];
+    userNotifier.value = rawUser is Map
+        ? Map<String, dynamic>.from(rawUser)
+        : null;
+    await _persistSession();
+    await PusherService.instance.connectIfAuthenticated();
+    return userNotifier.value;
+  }
+
   Future<Map<String, dynamic>?> login(
     String email,
     String password, {
@@ -85,6 +183,8 @@ class ApiClient {
     userNotifier.value = rawUser is Map
         ? Map<String, dynamic>.from(rawUser)
         : null;
+    await _persistSession();
+    await PusherService.instance.connectIfAuthenticated();
     return userNotifier.value;
   }
 
@@ -102,5 +202,11 @@ class ApiClient {
   void clearSession() {
     tokenNotifier.value = null;
     userNotifier.value = null;
+    PusherService.instance.disconnect();
+    if (!kIsWeb) {
+      _secureChannel
+          .invokeMethod<bool>('deleteSecureData', {'key': _sessionKey})
+          .catchError((Object _) => false);
+    }
   }
 }

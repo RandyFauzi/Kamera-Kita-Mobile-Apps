@@ -1,6 +1,10 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'api_client.dart';
+import 'auth_screen.dart';
+import 'contributor_profile.dart';
 import 'recording.dart';
 import 'capture_setup.dart';
 import 'capture_theme.dart';
@@ -12,6 +16,8 @@ import 'notification_settings.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  ApiClient.instance.restoreSession();
+  ContributorProfileRepository.load();
   LanguageRepository.fetchPreferredLanguage();
   NotificationRepository.fetchPreferences();
   LegalRepository.fetchConsentStatus();
@@ -189,6 +195,20 @@ class ProfileDashboard extends StatelessWidget {
     );
   }
 
+  Future<List<dynamic>> _loadHistory() async {
+    if (kIsWeb) return const [];
+    try {
+      return await const MethodChannel(
+            'kamerakita.ai/camera_sensor',
+          ).invokeListMethod<dynamic>('history') ??
+          const [];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static String _formatHours(double hours) => '${hours.toStringAsFixed(1)}h';
+
   @override
   Widget build(BuildContext context) {
     return AmbientGlassBackdrop(
@@ -216,175 +236,316 @@ class ProfileDashboard extends StatelessWidget {
         body: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 720),
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 112),
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(20),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(22),
-                    border: Border.all(color: brandLine.withValues(alpha: 0.8)),
-                    boxShadow: [
-                      BoxShadow(
-                        color: brandInk.withValues(alpha: 0.045),
-                        blurRadius: 16,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+            child: ValueListenableBuilder<int>(
+              valueListenable: historyRevision,
+              builder: (context, _, _) => FutureBuilder<List<dynamic>>(
+                future: _loadHistory(),
+                builder: (context, snapshot) {
+                  final clips = snapshot.data ?? const [];
+                  var productionMs = 0;
+                  var uploadedMs = 0;
+                  var rejectedMs = 0;
+                  var approvedMs = 0;
+                  for (final raw in clips) {
+                    if (raw is! Map) continue;
+                    final ms = (raw['duration_ms'] as num?)?.toInt() ?? 0;
+                    productionMs += ms;
+                    if (raw['uploaded'] == true) uploadedMs += ms;
+                    if (raw['local_result'] == 'Perlu perbaikan') {
+                      rejectedMs += ms;
+                    }
+                    if (raw['uploaded'] == true &&
+                        raw['local_result'] == 'Lolos pemeriksaan lokal') {
+                      approvedMs += ms;
+                    }
+                  }
+                  final productionHours = productionMs / 3600000.0;
+                  final uploadedHours = uploadedMs / 3600000.0;
+                  final rejectedHours = rejectedMs / 3600000.0;
+                  final approvedHours = approvedMs / 3600000.0;
+                  final progressFraction = (approvedHours / 50.0).clamp(0.0, 1.0);
+
+                  return ListView(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 112),
                     children: [
-                      const Text(
-                        'Total keseluruhan · Jam disetujui',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w500,
-                          color: brandMuted,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        '0.0h / 50h',
-                        style: TextStyle(
-                          fontSize: 34,
-                          height: 1.1,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.6,
-                          color: brandInk,
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      Container(
-                        height: 8,
-                        width: double.infinity,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFE2E8F0),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        alignment: Alignment.centerLeft,
-                        child: Container(
-                          width: 18,
-                          height: 8,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF0EA5E9),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 24),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Total keseluruhan',
-                        style: Theme.of(context).textTheme.headlineSmall
-                            ?.copyWith(fontSize: 22),
-                      ),
-                    ),
-                    InkWell(
-                      onTap: () => _showSummaryHelp(context),
-                      borderRadius: BorderRadius.circular(20),
-                      child: const Padding(
-                        padding: EdgeInsets.all(4),
-                        child: Icon(
-                          Icons.help_rounded,
-                          size: 22,
-                          color: Color(0xFF94A3B8),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                const Row(
-                  children: [
-                    Expanded(
-                      child: _StatCard(label: 'Jam produksi', value: '0.0h'),
-                    ),
-                    SizedBox(width: 12),
-                    Expanded(
-                      child: _StatCard(label: 'Jam terunggah', value: '0.0h'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                const _StatCard(label: 'Jam ditolak', value: '0.0h'),
-                const SizedBox(height: 14),
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF0F9FF),
-                    borderRadius: BorderRadius.circular(22),
-                    border: Border.all(
-                      color: const Color(0xFFBAE6FD).withValues(alpha: 0.75),
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: brandBlue.withValues(alpha: 0.05),
-                        blurRadius: 16,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: Material(
-                    color: Colors.transparent,
-                    borderRadius: BorderRadius.circular(22),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: onOpenHistory,
-                      child: const Padding(
-                        padding: EdgeInsets.all(20),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Skor perekaman',
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                      color: brandInk,
-                                    ),
+                      ValueListenableBuilder<Map<String, dynamic>?>(
+                        valueListenable: ApiClient.instance.userNotifier,
+                        builder: (context, user, _) =>
+                            ValueListenableBuilder<ContributorProfile>(
+                              valueListenable:
+                                  ContributorProfileRepository.notifier,
+                              builder: (context, profile, _) => Container(
+                                margin: const EdgeInsets.only(bottom: 14),
+                                padding: const EdgeInsets.all(16),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(
+                                    color: brandLine.withValues(alpha: 0.8),
                                   ),
-                                  SizedBox(height: 6),
-                                  Text(
-                                    '—',
-                                    style: TextStyle(
-                                      fontSize: 26,
-                                      fontWeight: FontWeight.w800,
-                                      color: brandInk,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        CircleAvatar(
+                                          backgroundColor: brandSky,
+                                          foregroundColor: brandBlue,
+                                          child: Icon(
+                                            user != null
+                                                ? Icons.verified_user_outlined
+                                                : Icons.person_outline_rounded,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                user != null
+                                                    ? (user['name']
+                                                              as String? ??
+                                                          user['email']
+                                                              as String? ??
+                                                          'Kontributor')
+                                                    : 'Belum masuk akun',
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w700,
+                                                  fontSize: 15,
+                                                  color: brandInk,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                profile.summaryLabel,
+                                                style: const TextStyle(
+                                                  fontSize: 12.5,
+                                                  color: brandMuted,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        if (user == null)
+                                          FilledButton(
+                                            onPressed: () => Navigator.push(
+                                              context,
+                                              MaterialPageRoute(
+                                                builder: (_) =>
+                                                    const AuthScreen(),
+                                              ),
+                                            ),
+                                            child: const Text('Masuk'),
+                                          )
+                                        else
+                                          TextButton(
+                                            onPressed: () =>
+                                                showContributorProfileSheet(
+                                                  context,
+                                                ),
+                                            child: const Text('Ubah'),
+                                          ),
+                                      ],
                                     ),
-                                  ),
-                                  SizedBox(height: 4),
-                                  Text(
-                                    'Rekam tugas untuk membukanya',
-                                    style: TextStyle(
-                                      fontSize: 13.5,
-                                      color: brandMuted,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
-                            Icon(
-                              Icons.chevron_right_rounded,
-                              size: 24,
-                              color: Color(0xFF0284C7),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.all(20),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(22),
+                          border: Border.all(
+                            color: brandLine.withValues(alpha: 0.8),
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: brandInk.withValues(alpha: 0.045),
+                              blurRadius: 16,
+                              offset: const Offset(0, 4),
+                            ),
+                          ],
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Total keseluruhan · Jam disetujui',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w500,
+                                color: brandMuted,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              '${_formatHours(approvedHours)} / 50h',
+                              style: const TextStyle(
+                                fontSize: 34,
+                                height: 1.1,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.6,
+                                color: brandInk,
+                              ),
+                            ),
+                            const SizedBox(height: 18),
+                            LayoutBuilder(
+                              builder: (context, constraints) => Container(
+                                height: 8,
+                                width: double.infinity,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFE2E8F0),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                alignment: Alignment.centerLeft,
+                                child: Container(
+                                  width: (constraints.maxWidth *
+                                          progressFraction)
+                                      .clamp(18.0, constraints.maxWidth),
+                                  height: 8,
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF0EA5E9),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                ),
+                              ),
                             ),
                           ],
                         ),
                       ),
-                    ),
-                  ),
-                ),
-              ],
+                      const SizedBox(height: 24),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Total keseluruhan',
+                              style: Theme.of(context).textTheme.headlineSmall
+                                  ?.copyWith(fontSize: 22),
+                            ),
+                          ),
+                          InkWell(
+                            onTap: () => _showSummaryHelp(context),
+                            borderRadius: BorderRadius.circular(20),
+                            child: const Padding(
+                              padding: EdgeInsets.all(4),
+                              child: Icon(
+                                Icons.help_rounded,
+                                size: 22,
+                                color: Color(0xFF94A3B8),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _StatCard(
+                              label: 'Jam produksi',
+                              value: _formatHours(productionHours),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: _StatCard(
+                              label: 'Jam terunggah',
+                              value: _formatHours(uploadedHours),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      _StatCard(
+                        label: 'Jam ditolak',
+                        value: _formatHours(rejectedHours),
+                      ),
+                      const SizedBox(height: 14),
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF0F9FF),
+                          borderRadius: BorderRadius.circular(22),
+                          border: Border.all(
+                            color: const Color(
+                              0xFFBAE6FD,
+                            ).withValues(alpha: 0.75),
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: brandBlue.withValues(alpha: 0.05),
+                              blurRadius: 16,
+                              offset: const Offset(0, 4),
+                            ),
+                          ],
+                        ),
+                        child: Material(
+                          color: Colors.transparent,
+                          borderRadius: BorderRadius.circular(22),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: onOpenHistory,
+                            child: Padding(
+                              padding: const EdgeInsets.all(20),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        const Text(
+                                          'Skor perekaman',
+                                          style: TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w700,
+                                            color: brandInk,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Text(
+                                          clips.isEmpty
+                                              ? '—'
+                                              : '${clips.length} klip',
+                                          style: const TextStyle(
+                                            fontSize: 26,
+                                            fontWeight: FontWeight.w800,
+                                            color: brandInk,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          clips.isEmpty
+                                              ? 'Rekam tugas untuk membukanya'
+                                              : 'Ketuk untuk lihat riwayat & QC',
+                                          style: const TextStyle(
+                                            fontSize: 13.5,
+                                            color: brandMuted,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const Icon(
+                                    Icons.chevron_right_rounded,
+                                    size: 24,
+                                    color: Color(0xFF0284C7),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
             ),
           ),
         ),
