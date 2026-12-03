@@ -10,18 +10,21 @@
     --blue-dark: #1d4ed8;
     --blue-soft: #eff6ff;
     --yellow: #f6cb55;
-    font: 15px/1.5 "Inter", system-ui, -apple-system, sans-serif;
+    --font-helvetica: "Helvetica", "Helvetica Neue", Arial, sans-serif;
+    font: 400 15px/1.5 var(--font-helvetica);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--canvas); color: var(--ink); }
-a { color: var(--blue); font-weight: 600; text-underline-offset: .2em; }
+body { margin: 0; background: var(--canvas); color: var(--ink); font-family: var(--font-helvetica); }
+a { color: var(--blue); font-weight: 500; text-underline-offset: .2em; }
 a:hover { text-decoration-thickness: 2px; }
 :focus-visible { outline: 3px solid #2563eb; outline-offset: 2px; }
 img { display: block; max-width: 100%; }
-h1, h2, h3 { margin: 0; letter-spacing: -.02em; line-height: 1.25; color: var(--ink); }
-h1 { font-size: clamp(1.45rem, 2.5vw, 1.85rem); overflow-wrap: anywhere; font-weight: 800; }
-h2 { font-size: 1.1rem; font-weight: 700; }
-h3 { margin-top: 1.4rem; font-size: .95rem; font-weight: 700; }
+h1, h2, h3 { margin: 0; letter-spacing: -.025em; line-height: 1.22; color: var(--ink); font-family: var(--font-helvetica); }
+h1 { font-size: clamp(1.45rem, 2.5vw, 1.85rem); overflow-wrap: anywhere; font-weight: 600; }
+h2 { font-size: 1.08rem; font-weight: 600; }
+h3 { margin-top: 1.4rem; font-size: .95rem; font-weight: 600; }
 p { margin: .45rem 0; }
 .muted { color: var(--muted); font-size: .9rem; }
 .mono, pre { font-family: ui-monospace, monospace; font-size: .84rem; overflow-wrap: anywhere; }
@@ -34,7 +37,7 @@ pre { white-space: pre-wrap; max-height: 20rem; overflow: auto; background: #f8f
 .sidebar { background: #ffffff; border-right: 1px solid var(--line); color: var(--ink); padding: 1.25rem .9rem; display: flex; flex-direction: column; gap: 1.25rem; }
 .brand { display: flex; align-items: center; gap: .65rem; color: var(--ink); text-decoration: none; line-height: 1.15; padding: .35rem .5rem; }
 .brand-logo { display: grid; place-items: center; background: var(--blue-soft); border-radius: 10px; padding: .28rem; width: 2.6rem; height: 2.6rem; flex: 0 0 auto; }
-.brand-name { font-weight: 800; font-size: 1.02rem; letter-spacing: -.02em; }
+.brand-name { font-weight: 600; font-size: 1.02rem; letter-spacing: -.02em; }
 .brand-accent { color: var(--blue); }
 .brand small { display: block; color: var(--muted); font-size: .62rem; letter-spacing: .08em; margin-top: .18rem; font-weight: 700; }
 .sidebar nav { display: grid; gap: .25rem; }
@@ -103,7 +106,7 @@ textarea { resize: vertical; }
 .kk-hero-kicker { font-size: .74rem; font-weight: 700; letter-spacing: .06em; color: rgba(255, 255, 255, .88); }
 .kk-glass-pill { background: rgba(255, 255, 255, .18); border: 1px solid rgba(255, 255, 255, .25); border-radius: 999px; padding: .24rem .7rem; font-size: .76rem; font-weight: 600; }
 .kk-hero-value-row { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
-.kk-hero-number { font-size: clamp(2rem, 3.6vw, 2.7rem); font-weight: 800; letter-spacing: -.03em; line-height: 1.1; }
+.kk-hero-number { font-size: clamp(2rem, 3.6vw, 2.7rem); font-weight: 600; letter-spacing: -.03em; line-height: 1.1; }
 .kk-hero-status-pill { background: rgba(255, 255, 255, .2); border: 1px solid rgba(255, 255, 255, .28); border-radius: 999px; padding: .22rem .65rem; font-size: .74rem; font-weight: 700; }
 .kk-hero-sub { margin: 0; color: rgba(255, 255, 255, .88); font-size: .9rem; }
 .kk-hero-queues { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .65rem; margin-top: .2rem; }
