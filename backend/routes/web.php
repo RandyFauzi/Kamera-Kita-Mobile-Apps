@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AdminAccountController;
 use App\Http\Controllers\AdminAuditController;
 use App\Http\Controllers\AdminClipController;
 use App\Http\Controllers\AdminContributorController;
@@ -45,6 +46,10 @@ Route::prefix('admin')->name('admin.')->group(function (): void {
         Route::delete('tugas/{task}', [AdminTaskController::class, 'destroy'])->whereNumber('task')->name('tasks.destroy');
         Route::get('dukungan', [AdminSupportController::class, 'index'])->name('support');
         Route::post('dukungan/{user}', [AdminSupportController::class, 'reply'])->whereNumber('user')->name('support.reply');
+        Route::get('admin-akun', [AdminAccountController::class, 'index'])->name('admins');
+        Route::post('admin-akun', [AdminAccountController::class, 'store'])->name('admins.store');
+        Route::put('admin-akun/{adminUser}', [AdminAccountController::class, 'update'])->whereNumber('adminUser')->name('admins.update');
+        Route::delete('admin-akun/{adminUser}', [AdminAccountController::class, 'destroy'])->whereNumber('adminUser')->name('admins.destroy');
         Route::get('audit', [AdminAuditController::class, 'index'])->name('audit');
     });
 });
