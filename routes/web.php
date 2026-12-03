@@ -5,6 +5,7 @@ use App\Http\Controllers\AdminClipController;
 use App\Http\Controllers\AdminContributorController;
 use App\Http\Controllers\AdminSessionController;
 use App\Http\Controllers\AdminSupportController;
+use App\Http\Controllers\AdminTaskController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -31,6 +32,12 @@ Route::prefix('admin')->name('admin.')->group(function (): void {
         Route::get('kontributor', [AdminContributorController::class, 'index'])->name('contributors');
         Route::post('kontributor', [AdminContributorController::class, 'store'])->name('contributors.store');
         Route::patch('kontributor/{user}', [AdminContributorController::class, 'update'])->whereNumber('user')->name('contributors.update');
+        Route::get('tugas', [AdminTaskController::class, 'index'])->name('tasks');
+        Route::post('tugas', [AdminTaskController::class, 'store'])->name('tasks.store');
+        Route::get('tugas/{task}/edit', [AdminTaskController::class, 'edit'])->whereNumber('task')->name('tasks.edit');
+        Route::put('tugas/{task}', [AdminTaskController::class, 'update'])->whereNumber('task')->name('tasks.update');
+        Route::patch('tugas/{task}/toggle', [AdminTaskController::class, 'toggle'])->whereNumber('task')->name('tasks.toggle');
+        Route::delete('tugas/{task}', [AdminTaskController::class, 'destroy'])->whereNumber('task')->name('tasks.destroy');
         Route::get('dukungan', [AdminSupportController::class, 'index'])->name('support');
         Route::post('dukungan/{user}', [AdminSupportController::class, 'reply'])->whereNumber('user')->name('support.reply');
         Route::get('audit', [AdminAuditController::class, 'index'])->name('audit');
