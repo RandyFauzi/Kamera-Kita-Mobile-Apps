@@ -63,12 +63,16 @@
             @endif
 
             @if($isManager)
-            <details class="nav-accordion" @if(request()->routeIs('admin.audit*')) open @endif>
+            <details class="nav-accordion" @if(request()->routeIs('admin.audit*', 'admin.admins*')) open @endif>
                 <summary class="nav-group-toggle">
                     <span>SISTEM AKSES</span>
                     <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
                 </summary>
                 <div class="nav-sub">
+                    <a href="{{ route('admin.admins') }}" @if(request()->routeIs('admin.admins', 'admin.admins.*')) aria-current="page" @endif>
+                        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
+                        <span>Akun Admin</span>
+                    </a>
                     <a href="{{ route('admin.audit') }}" @if(request()->routeIs('admin.audit', 'admin.audit.*')) aria-current="page" @endif>
                         <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
                         <span>Log Audit</span>
