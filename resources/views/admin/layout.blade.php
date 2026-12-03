@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="{{ asset('admin.css') }}">
     <script src="{{ asset('admin-select.js') }}" defer></script>
     <script src="{{ asset('admin-modal.js') }}" defer></script>
+    <script src="{{ asset('admin-motion.js') }}" defer></script>
 </head>
 <body>
 <a class="skip" href="#konten">Langsung ke konten</a>
