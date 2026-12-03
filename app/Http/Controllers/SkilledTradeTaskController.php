@@ -4,16 +4,24 @@ namespace App\Http\Controllers;
 
 use App\Models\SkilledTradeTask;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 class SkilledTradeTaskController extends Controller
 {
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
-        $tasks = SkilledTradeTask::query()
+        $domain = $request->query('domain');
+
+        $query = SkilledTradeTask::query()
             ->where('active', true)
             ->orderBy('sort_order')
-            ->orderBy('id')
-            ->get()
+            ->orderBy('id');
+
+        if (is_string($domain) && array_key_exists($domain, SkilledTradeTask::DOMAINS)) {
+            $query->where('domain', $domain);
+        }
+
+        $tasks = $query->get()
             ->map(fn (SkilledTradeTask $task): array => $task->toMobilePayload())
             ->values();
 

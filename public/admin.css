@@ -360,6 +360,21 @@ summary { cursor: pointer; font-weight: 650; min-height: 38px; }
 .kk-danger-panel { border-color: #fecaca; background: #fffafa; }
 .kk-btn-danger { color: #991b1b; border-color: #fca5a5; background: #fff; }
 .kk-btn-danger:hover { background: #fee2e2; border-color: #f87171; }
+
+/* Domain Selector Cards (Household & Industrial) */
+.kk-domain-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; }
+.kk-domain-card { padding: 1.65rem; text-decoration: none; color: var(--ink); display: flex; flex-direction: column; gap: .75rem; transition: transform .16s ease, box-shadow .18s ease, border-color .16s ease; }
+.kk-domain-card:hover { transform: translateY(-3px); border-color: #93c5fd; box-shadow: 0 18px 36px -12px rgba(37, 99, 235, .18); }
+.kk-domain-top { display: flex; justify-content: space-between; align-items: center; }
+.kk-domain-icon { width: 3.1rem; height: 3.1rem; border-radius: 14px; display: grid; place-items: center; }
+.kk-domain-icon svg { width: 1.55rem; height: 1.55rem; }
+.kk-domain-icon.is-sky { background: #e0f2fe; color: #0284c7; }
+.kk-domain-icon.is-blue { background: #eff6ff; color: #2563eb; }
+.kk-domain-card h2 { font-size: 1.3rem; }
+.kk-domain-card p { margin: 0; line-height: 1.55; }
+.kk-domain-foot { margin-top: auto; padding-top: .85rem; border-top: 1px solid #f1f5f9; display: flex; justify-content: space-between; align-items: center; font-size: .86rem; color: var(--muted); font-weight: 600; }
+.kk-domain-cta { color: var(--blue); font-weight: 600; }
+@media (max-width: 760px) { .kk-domain-grid { grid-template-columns: minmax(0, 1fr); } }
 .kk-modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; padding: 1.25rem 1.4rem; border-bottom: 1px solid #f1f5f9; }
 .kk-modal-title-wrap { display: flex; align-items: center; gap: .85rem; }
 .kk-modal-title-wrap h2 { font-size: 1.08rem; }

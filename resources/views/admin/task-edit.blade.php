@@ -4,9 +4,9 @@
 <div class="kk-dashboard">
     <header class="page-heading">
         <div class="actions">
-            <a class="button btn-sm" href="{{ route('admin.tasks') }}">
+            <a class="button btn-sm" href="{{ route('admin.tasks', ['domain' => $task->domain]) }}">
                 <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
-                <span>Kembali ke Daftar Task</span>
+                <span>Kembali ke {{ $domains[$task->domain] ?? 'Daftar Task' }}</span>
             </a>
             <span class="muted">/</span>
             <strong>{{ $task->task_name }}</strong>

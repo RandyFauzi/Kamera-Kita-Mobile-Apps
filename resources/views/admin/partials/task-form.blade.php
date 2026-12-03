@@ -1,5 +1,6 @@
 @php
     $editing = isset($task);
+    $defaultDomain = old('domain', $task->domain ?? ($selectedDomain ?? 'industrial'));
     $stepsValue = old('steps_text', $editing ? implode("\n", $task->steps ?? []) : "Siapkan peralatan dan area kerja\nLakukan tugas dengan kedua tangan terlihat\nPeriksa hasil akhir sebelum menghentikan rekaman");
     $dontsValue = old('donts_text', $editing ? implode("\n", $task->donts ?? []) : "Jangan menutup area tangan dari kamera\nJangan menampakkan data pribadi atau wajah orang lain tanpa persetujuan");
 @endphp
@@ -7,7 +8,16 @@
     @csrf
     @if($editing) @method('PUT') @endif
 
-    <div class="kk-field-row">
+    <div class="kk-field-row-3">
+        <div class="kk-field">
+            <label for="domain">Grup Utama</label>
+            <select id="domain" name="domain" required>
+                @foreach(App\Models\SkilledTradeTask::DOMAINS as $key => $label)
+                    <option value="{{ $key }}" @selected($defaultDomain === $key)>{{ $label }}</option>
+                @endforeach
+            </select>
+            @error('domain')<span class="field-error">{{ $message }}</span>@enderror
+        </div>
         <div class="kk-field">
             <label for="task_name">Judul Task</label>
             <input id="task_name" name="task_name" value="{{ old('task_name', $task->task_name ?? '') }}" placeholder="Contoh: Woodworking" maxlength="120" required>
