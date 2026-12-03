@@ -13,6 +13,7 @@
     @if($events->isEmpty())
         <p class="empty">Belum ada catatan audit.</p>
     @else
+        <div class="kk-table-wrap">
         <table class="data">
             <thead>
                 <tr>
@@ -42,6 +43,7 @@
             @endforeach
             </tbody>
         </table>
+        </div>
     @endif
     {{ $events->links('admin.partials.pagination') }}
 </section>
