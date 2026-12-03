@@ -1,5 +1,5 @@
 @extends('admin.layout')
-@section('title', $revision->task_name)
+@section('title', 'Detail Rekaman')
 @section('content')
 @php
     $artifactUrl = fn ($artifact) => route('admin.clips.artifact', [$clip, $revision->hash, $artifact]);

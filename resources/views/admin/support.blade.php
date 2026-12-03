@@ -1,11 +1,8 @@
 @extends('admin.layout')
-@section('title', 'Dukungan')
+@section('title', 'Dukungan Kontributor')
 @section('content')
 <header class="page-heading">
-    <div>
-        <h1>Dukungan Kontributor</h1>
-        <p>Pantau dan balas pesan chat bantuan yang dikirim dari aplikasi KameraKita Mobile.</p>
-    </div>
+    <p class="muted">Pantau dan balas pesan chat bantuan yang dikirim dari aplikasi KameraKita Mobile.</p>
 </header>
 
 @if($orderedUsers->isEmpty())
