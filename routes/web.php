@@ -20,6 +20,7 @@ Route::prefix('admin')->name('admin.')->group(function (): void {
         Route::get('/', [AdminClipController::class, 'home'])->name('home');
         Route::get('rekaman', [AdminClipController::class, 'index'])->name('clips');
         Route::get('rekaman/export', [AdminClipController::class, 'export'])->name('clips.export');
+        Route::post('rekaman/bulk-qc', [AdminClipController::class, 'bulkReview'])->name('clips.bulk-review');
         Route::get('rekaman/{clip}', [AdminClipController::class, 'show'])->whereNumber('clip')->name('clips.show');
         Route::get('rekaman/{clip}/revisi/{hash}/zip', [AdminClipController::class, 'bundle'])
             ->whereNumber('clip')->where('hash', '[a-f0-9]{64}')->name('clips.bundle');

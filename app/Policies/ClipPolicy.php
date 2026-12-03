@@ -17,9 +17,14 @@ class ClipPolicy
         return $this->viewAny($admin);
     }
 
-    public function download(AdminUser $admin, Clip $clip): bool
+    public function reviewAny(AdminUser $admin): bool
     {
         return in_array($admin->role, ['administrator', 'reviewer'], true);
+    }
+
+    public function download(AdminUser $admin, Clip $clip): bool
+    {
+        return $this->reviewAny($admin);
     }
 
     public function review(AdminUser $admin, Clip $clip): bool

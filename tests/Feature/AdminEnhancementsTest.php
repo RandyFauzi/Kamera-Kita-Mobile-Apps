@@ -78,6 +78,23 @@ class AdminEnhancementsTest extends TestCase
         $this->actingAs($observer, 'admin')
             ->get(route('admin.clips.bundle', [$clipA, $hashA]))
             ->assertForbidden();
+
+        $clipB = Clip::where('uuid', $uuidB)->firstOrFail();
+        $this->actingAs($observer, 'admin')
+            ->post(route('admin.clips.bulk-review'), [
+                'clip_ids' => [$clipA->id, $clipB->id],
+                'decision' => 'approved',
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($admin, 'admin')
+            ->post(route('admin.clips.bulk-review'), [
+                'clip_ids' => [$clipA->id, $clipB->id],
+                'decision' => 'approved',
+            ])
+            ->assertRedirect(route('admin.clips'));
+
+        $this->assertDatabaseCount('qc_reviews', 2);
     }
 
     public function test_support_inbox_and_audit_log_respect_roles(): void

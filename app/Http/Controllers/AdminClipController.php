@@ -79,7 +79,64 @@ class AdminClipController extends Controller
         $clips = $query->paginate(20)->withQueryString();
         $contributors = User::query()->orderBy('name')->get(['id', 'name', 'email']);
 
-        return view('admin.clips', compact('clips', 'filters', 'contributors'));
+        $baseQuery = $this->activeClips()->toBase();
+        $qcCounts = DB::query()->fromSub($baseQuery, 'q')
+            ->selectRaw('qc_status, count(*) as total')->groupBy('qc_status')->pluck('total', 'qc_status');
+        $summaryCounts = [
+            'all' => (int) $qcCounts->sum(),
+            'pending' => (int) ($qcCounts['pending'] ?? 0),
+            'approved' => (int) ($qcCounts['approved'] ?? 0),
+            'revision_requested' => (int) ($qcCounts['revision_requested'] ?? 0),
+            'imu_invalid' => (int) DB::query()->fromSub($baseQuery, 'q')->where('imu_status', 'invalid')->count(),
+            'narrated' => (int) DB::query()->fromSub($baseQuery, 'q')->where('narrated', true)->count(),
+        ];
+
+        return view('admin.clips', compact('clips', 'filters', 'contributors', 'summaryCounts'));
+    }
+
+    public function bulkReview(Request $request, AdminAudit $audit): RedirectResponse
+    {
+        Gate::authorize('viewAny', Clip::class);
+        $data = $request->validate([
+            'clip_ids' => 'required|array|min:1|max:50',
+            'clip_ids.*' => 'integer|distinct|exists:clips,id',
+            'decision' => 'required|in:approved,revision_requested,rejected',
+            'reason' => 'nullable|required_if:decision,revision_requested,rejected|string|max:2000',
+        ], [
+            'clip_ids.required' => 'Pilih minimal satu rekaman terlebih dahulu.',
+            'decision.required' => 'Pilih keputusan QC massal.',
+            'reason.required_if' => 'Isi alasan untuk keputusan Perlu revisi atau Ditolak.',
+        ]);
+
+        $selected = Clip::query()->whereIn('id', $data['clip_ids'])->get();
+        foreach ($selected as $clip) {
+            Gate::authorize('review', $clip);
+        }
+
+        $updated = 0;
+        DB::transaction(function () use ($selected, $request, $data, $audit, &$updated): void {
+            foreach ($selected as $clip) {
+                $revision = $clip->revisions()->where('hash', $clip->active_hash)->first();
+                if ($revision === null) {
+                    continue;
+                }
+                $review = QcReview::create([
+                    'clip_revision_id' => $revision->id,
+                    'admin_user_id' => $request->user('admin')->id,
+                    'decision' => $data['decision'],
+                    'reason' => $data['reason'] ?? null,
+                    'created_at' => now(),
+                ]);
+                $audit->record($request->user('admin'), 'qc.recorded', 'clip_revision', $revision->id, [
+                    'decision' => $review->decision,
+                    'qc_review_id' => $review->id,
+                    'bulk' => true,
+                ]);
+                $updated++;
+            }
+        }, 3);
+
+        return redirect()->route('admin.clips')->with('status', "$updated rekaman berhasil diperbarui keputusan QC-nya.");
     }
 
     public function export(Request $request): StreamedResponse
