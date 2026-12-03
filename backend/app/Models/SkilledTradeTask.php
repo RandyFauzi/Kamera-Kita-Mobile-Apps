@@ -6,6 +6,11 @@ use Illuminate\Database\Eloquent\Model;
 
 class SkilledTradeTask extends Model
 {
+    public const DOMAINS = [
+        'household' => 'Household',
+        'industrial' => 'Industrial',
+    ];
+
     public const CATEGORIES = [
         'Repairs and DIY',
         'Textile and craft arts',
@@ -16,6 +21,7 @@ class SkilledTradeTask extends Model
     ];
 
     protected $fillable = [
+        'domain',
         'task_name',
         'category',
         'description',
@@ -45,6 +51,7 @@ class SkilledTradeTask extends Model
     {
         return [
             'id' => (string) $this->id,
+            'domain' => $this->domain ?? 'industrial',
             'task_name' => $this->task_name,
             'category' => $this->category,
             'description' => $this->description,

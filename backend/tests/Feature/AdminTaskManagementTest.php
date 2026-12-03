@@ -20,13 +20,29 @@ class AdminTaskManagementTest extends TestCase
             ->get(route('admin.tasks'))
             ->assertForbidden();
 
+        // Landing view shows the 2 main domain choices before listing tasks
         $this->actingAs($admin, 'admin')
             ->get(route('admin.tasks'))
+            ->assertOk()
+            ->assertSee('Household')
+            ->assertSee('Industrial')
+            ->assertDontSee('Katalog Industrial');
+
+        // Existing default tasks belong to Industrial
+        $this->actingAs($admin, 'admin')
+            ->get(route('admin.tasks', ['domain' => 'industrial']))
             ->assertOk()
             ->assertSee('Woodworking');
 
         $this->actingAs($admin, 'admin')
+            ->get(route('admin.tasks', ['domain' => 'household']))
+            ->assertOk()
+            ->assertSee('Belum ada task di Household')
+            ->assertDontSee('Perekaman pengerjaan kayu');
+
+        $this->actingAs($admin, 'admin')
             ->post(route('admin.tasks.store'), [
+                'domain' => 'household',
                 'task_name' => 'Barista Espresso',
                 'category' => 'Specialised professional',
                 'description' => 'Ekstraksi espresso dan steaming susu dari sudut pandang orang pertama.',
@@ -37,13 +53,16 @@ class AdminTaskManagementTest extends TestCase
                 'active' => '1',
                 'sort_order' => 10,
             ])
-            ->assertRedirect(route('admin.tasks'));
+            ->assertRedirect(route('admin.tasks', ['domain' => 'household']));
 
         $created = SkilledTradeTask::where('task_name', 'Barista Espresso')->firstOrFail();
+        $this->assertSame('household', $created->domain);
 
-        $this->getJson('/api/mobile/skilled-trade/tasks')
+        $this->getJson('/api/mobile/skilled-trade/tasks?domain=household')
             ->assertOk()
+            ->assertJsonCount(1, 'data')
             ->assertJsonFragment([
+                'domain' => 'household',
                 'task_name' => 'Barista Espresso',
                 'category' => 'Specialised professional',
                 'estimated_minutes' => 8,
@@ -62,6 +81,7 @@ class AdminTaskManagementTest extends TestCase
 
         $this->actingAs($admin, 'admin')
             ->put(route('admin.tasks.update', $created), [
+                'domain' => 'household',
                 'task_name' => 'Barista Manual Brew',
                 'category' => 'Specialised professional',
                 'description' => 'Updated description',
@@ -72,7 +92,7 @@ class AdminTaskManagementTest extends TestCase
                 'active' => '1',
                 'sort_order' => 10,
             ])
-            ->assertRedirect(route('admin.tasks'));
+            ->assertRedirect(route('admin.tasks', ['domain' => 'household']));
 
         $this->getJson('/api/mobile/skilled-trade/tasks')
             ->assertOk()
@@ -80,7 +100,7 @@ class AdminTaskManagementTest extends TestCase
 
         $this->actingAs($admin, 'admin')
             ->delete(route('admin.tasks.destroy', $created))
-            ->assertRedirect(route('admin.tasks'));
+            ->assertRedirect(route('admin.tasks', ['domain' => 'household']));
 
         $this->assertDatabaseMissing('skilled_trade_tasks', ['id' => $created->id]);
     }
