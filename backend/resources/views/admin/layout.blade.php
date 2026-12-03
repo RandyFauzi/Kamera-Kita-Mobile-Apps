@@ -15,12 +15,13 @@
     $admin = auth('admin')->user();
     $isManager = $admin->can('manage', App\Models\User::class);
     $initial = strtoupper(substr($admin->email, 0, 1));
+    $displayName = ucfirst(strtok($admin->email, '@') ?: $admin->email);
 @endphp
 <div class="shell">
     <aside class="sidebar">
         <a class="brand" href="{{ route('admin.home') }}">
-            <span class="brand-logo"><img src="{{ asset('kamerakita-logo.webp') }}" alt=""></span>
-            <span class="brand-name">KameraKita<span class="brand-accent">.ai</span> <small>MOBILE PILOT</small></span>
+            <img class="brand-img" src="{{ asset('kamerakita-logo.webp') }}" alt="">
+            <span class="brand-name">KameraKita<span class="brand-accent">.ai</span></span>
         </a>
         <nav aria-label="Navigasi admin">
             <div class="nav-group">MENU UTAMA</div>
@@ -37,16 +38,38 @@
                 <span>Dukungan</span>
             </a>
 
+            <details class="nav-accordion" @if(request()->routeIs('admin.contributors*', 'admin.clips.export')) open @endif>
+                <summary class="nav-group-toggle">
+                    <span>MODUL ADMIN</span>
+                    <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+                </summary>
+                <div class="nav-sub">
+                    @if($isManager)
+                    <a href="{{ route('admin.contributors') }}" @if(request()->routeIs('admin.contributors', 'admin.contributors.*')) aria-current="page" @endif>
+                        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+                        <span>Kontributor</span>
+                    </a>
+                    @endif
+                    <a href="{{ route('admin.clips.export') }}">
+                        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+                        <span>Unduh Laporan CSV</span>
+                    </a>
+                </div>
+            </details>
+
             @if($isManager)
-            <div class="nav-group">MODUL ADMIN</div>
-            <a href="{{ route('admin.contributors') }}" @if(request()->routeIs('admin.contributors', 'admin.contributors.*')) aria-current="page" @endif>
-                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-                <span>Kontributor</span>
-            </a>
-            <a href="{{ route('admin.audit') }}" @if(request()->routeIs('admin.audit', 'admin.audit.*')) aria-current="page" @endif>
-                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-                <span>Log Audit</span>
-            </a>
+            <details class="nav-accordion" @if(request()->routeIs('admin.audit*')) open @endif>
+                <summary class="nav-group-toggle">
+                    <span>SISTEM AKSES</span>
+                    <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+                </summary>
+                <div class="nav-sub">
+                    <a href="{{ route('admin.audit') }}" @if(request()->routeIs('admin.audit', 'admin.audit.*')) aria-current="page" @endif>
+                        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+                        <span>Log Audit</span>
+                    </a>
+                </div>
+            </details>
             @endif
         </nav>
         <form class="signout" method="post" action="{{ route('admin.logout') }}">
@@ -54,13 +77,12 @@
             <div class="user-foot">
                 <span class="user-avatar" aria-hidden="true">{{ $initial }}</span>
                 <div class="user-meta">
-                    <span class="admin-email">{{ $admin->email }}</span>
+                    <span class="admin-email" title="{{ $admin->email }}">{{ $displayName }}</span>
                     <small>{{ strtoupper($admin->role) }}</small>
                 </div>
             </div>
-            <button type="submit" class="logout-btn" title="Keluar" aria-label="Keluar">
+            <button type="submit" class="logout-icon-btn" title="Keluar" aria-label="Keluar">
                 <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg>
-                <span class="logout-label">Keluar</span>
             </button>
         </form>
     </aside>
