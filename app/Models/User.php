@@ -12,10 +12,15 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
 
-#[Fillable(['name', 'email', 'password', 'active', 'height_cm'])]
+#[Fillable(['name', 'email', 'role', 'password', 'active', 'height_cm'])]
 #[Hidden(['password', 'remember_token'])]
 class User extends Authenticatable
 {
+    public const ROLES = [
+        'worker_household' => 'Worker Household',
+        'worker_industrial' => 'Worker Industrial',
+    ];
+
     /** @use HasFactory<UserFactory> */
     use HasApiTokens, HasFactory, Notifiable;
 

@@ -137,4 +137,34 @@ class AdminEnhancementsTest extends TestCase
             ->assertOk()
             ->assertSee('support.replied');
     }
+
+    public function test_contributor_worker_roles_and_filtering(): void
+    {
+        $admin = AdminUser::create(['email' => 'admin@example.test', 'password' => 'admin-test-password', 'role' => 'administrator']);
+
+        $this->actingAs($admin, 'admin')->post(route('admin.contributors.store'), [
+            'name' => 'Sari Household',
+            'email' => 'sari@example.test',
+            'role' => 'worker_household',
+            'password' => 'strong-pass-1234',
+            'password_confirmation' => 'strong-pass-1234',
+        ])->assertRedirect(route('admin.contributors'));
+
+        $this->actingAs($admin, 'admin')->post(route('admin.contributors.store'), [
+            'name' => 'Budi Industrial',
+            'email' => 'budi@example.test',
+            'role' => 'worker_industrial',
+            'password' => 'strong-pass-1234',
+            'password_confirmation' => 'strong-pass-1234',
+        ])->assertRedirect(route('admin.contributors'));
+
+        $this->actingAs($admin, 'admin')
+            ->get(route('admin.contributors', ['role' => 'worker_household']))
+            ->assertOk()
+            ->assertSee('Sari Household')
+            ->assertDontSee('Budi Industrial');
+
+        $this->assertDatabaseHas('users', ['email' => 'sari@example.test', 'role' => 'worker_household']);
+        $this->assertDatabaseHas('users', ['email' => 'budi@example.test', 'role' => 'worker_industrial']);
+    }
 }
