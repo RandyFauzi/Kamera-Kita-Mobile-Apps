@@ -44,24 +44,20 @@
                 <span>Dukungan</span>
             </a>
 
-            <details class="nav-accordion" @if(request()->routeIs('admin.contributors*', 'admin.clips.export')) open @endif>
+            @if($isManager)
+            <details class="nav-accordion" @if(request()->routeIs('admin.contributors*')) open @endif>
                 <summary class="nav-group-toggle">
                     <span>MODUL ADMIN</span>
                     <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
                 </summary>
                 <div class="nav-sub">
-                    @if($isManager)
                     <a href="{{ route('admin.contributors') }}" @if(request()->routeIs('admin.contributors', 'admin.contributors.*')) aria-current="page" @endif>
                         <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
                         <span>Kontributor</span>
                     </a>
-                    @endif
-                    <a href="{{ route('admin.clips.export') }}">
-                        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
-                        <span>Unduh Laporan CSV</span>
-                    </a>
                 </div>
             </details>
+            @endif
 
             @if($isManager)
             <details class="nav-accordion" @if(request()->routeIs('admin.audit*')) open @endif>
