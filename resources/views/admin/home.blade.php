@@ -1,58 +1,204 @@
 @extends('admin.layout')
-@section('title', 'Ringkasan')
+@section('title', 'Dashboard Admin')
 @section('content')
-<div class="dashboard-grid">
-    <div class="dashboard-workspace">
-        <form class="dashboard-search" action="{{ route('admin.clips') }}" method="get" role="search" aria-label="Cari rekaman">
-            <input type="search" name="q" aria-label="Tugas, kontributor, atau UUID" placeholder="Cari tugas, kontributor, atau UUID" maxlength="120">
-            <button type="submit">Cari</button>
-        </form>
-        <header class="dashboard-banner">
+@php
+    $admin = auth('admin')->user();
+    $initial = strtoupper(substr($admin->email, 0, 1));
+    $todayLabel = \Carbon\CarbonImmutable::now('Asia/Makassar')->locale('id')->translatedFormat('l, d F Y');
+    $approved = (int) ($counts['approved'] ?? 0);
+    $pending = (int) ($counts['pending'] ?? 0);
+    $revision = (int) ($counts['revision_requested'] ?? 0);
+    $rejected = (int) ($counts['rejected'] ?? 0);
+    $imuValid = (int) ($imuCounts['valid'] ?? 0);
+    $pct = fn (int $part): int => $totalClips > 0 ? (int) round(($part / $totalClips) * 100) : 0;
+    $maxDaily = max(1, ...array_column($dailyClips, 'count'));
+@endphp
+
+<div class="kk-dashboard">
+    {{-- Greeting Card --}}
+    <section class="kk-greeting panel">
+        <div class="kk-greeting-left">
+            <span class="kk-avatar" aria-hidden="true">{{ $initial }}</span>
             <div>
-                <h1>Ringkasan rekaman</h1>
-                <p>{{ number_format($counts['pending'] ?? 0, 0, ',', '.') }} klip menunggu keputusan QC.</p>
-                <a class="button dashboard-queue" href="{{ route('admin.clips', ['status' => 'pending']) }}">Buka antrean</a>
+                <div class="kk-greeting-title">
+                    <h1>Halo, {{ $admin->email }}</h1>
+                    <span class="kk-role-badge">{{ strtoupper($admin->role) }}</span>
+                </div>
+                <p class="muted">{{ $todayLabel }} · Ringkasan progres rekaman dan aktivitas QC hari ini.</p>
             </div>
-            <img src="{{ asset('kamerakita-login-camera.png') }}" alt="" width="1024" height="1024">
-        </header>
-        <section aria-labelledby="dashboard-status">
-            <h2 id="dashboard-status">Status rekaman</h2>
-            <div class="metrics dashboard-metrics">
-                @foreach(['total' => 'Klip masuk'] + App\Models\QcReview::LABELS as $key => $label)
-                    <a class="metric metric-{{ $key }}" href="{{ route('admin.clips', $key === 'total' ? [] : ['status' => $key]) }}">
-                        <strong>{{ number_format($key === 'total' ? $counts->sum() : ($counts[$key] ?? 0), 0, ',', '.') }}</strong>
-                        <span>{{ $label }}</span>
-                    </a>
-                @endforeach
+        </div>
+        <div class="actions">
+            <a class="button primary" href="{{ route('admin.clips', ['status' => 'pending']) }}">Buka Rekaman</a>
+        </div>
+    </section>
+
+    {{-- Hero Row: Blue Gradient Card + Progress Card --}}
+    <div class="kk-hero-grid">
+        <section class="kk-hero-card" aria-labelledby="hero-total-label">
+            <div class="kk-hero-top">
+                <span class="kk-hero-kicker" id="hero-total-label">● GLOBAL REKAMAN TERINDEX</span>
+                <span class="kk-glass-pill">{{ number_format($activeContributors, 0, ',', '.') }} Kontributor Aktif</span>
+            </div>
+            <div class="kk-hero-value-row">
+                <strong class="kk-hero-number">{{ number_format($totalClips, 0, ',', '.') }} Klip</strong>
+                <span class="kk-hero-status-pill">✓ {{ number_format($approved, 0, ',', '.') }} APPROVED</span>
+            </div>
+            <p class="kk-hero-sub">Total rekaman yang diterima dan diindeks di KameraKita Mobile.</p>
+
+            <div class="kk-hero-queues">
+                <a class="kk-queue-box" href="{{ route('admin.clips', ['status' => 'pending']) }}">
+                    <span class="kk-queue-label"><i class="dot dot-amber"></i> PENDING</span>
+                    <strong>{{ number_format($pending, 0, ',', '.') }} Klip</strong>
+                </a>
+                <a class="kk-queue-box" href="{{ route('admin.clips', ['status' => 'revision_requested']) }}">
+                    <span class="kk-queue-label"><i class="dot dot-sky"></i> PERLU REVISI</span>
+                    <strong>{{ number_format($revision, 0, ',', '.') }} Klip</strong>
+                </a>
+                <a class="kk-queue-box" href="{{ route('admin.clips', ['status' => 'rejected']) }}">
+                    <span class="kk-queue-label"><i class="dot dot-rose"></i> DITOLAK</span>
+                    <strong>{{ number_format($rejected, 0, ',', '.') }} Klip</strong>
+                </a>
+            </div>
+
+            <div class="kk-hero-actions">
+                <a class="kk-btn-white" href="{{ route('admin.clips') }}">Daftar Rekaman</a>
+                <a class="kk-btn-glass" href="{{ route('admin.clips.export') }}">Unduh Laporan CSV</a>
             </div>
         </section>
-        <section class="panel">
-            <header class="section-heading">
-                <h2>Antrean QC</h2>
-                <a href="{{ route('admin.clips') }}">Semua rekaman</a>
+
+        <section class="panel padded kk-progress-card">
+            <header class="kk-card-head">
+                <span class="kk-section-kicker">KUALITAS &amp; VALIDASI</span>
+                <span class="badge approved">Approved &amp; IMU</span>
             </header>
-            @include('admin.partials.clip-table', ['empty' => 'Antrean QC kosong.'])
+            <div class="kk-progress-list">
+                <div class="kk-progress-item">
+                    <div class="kk-progress-row">
+                        <strong>Lolos QC (Approved)</strong>
+                        <span><b>{{ $approved }}</b> / {{ $totalClips }} ({{ $pct($approved) }}%)</span>
+                    </div>
+                    <div class="kk-bar"><span class="kk-bar-fill is-green" style="width: {{ $pct($approved) }}%"></span></div>
+                </div>
+                <div class="kk-progress-item">
+                    <div class="kk-progress-row">
+                        <strong>IMU CSV Valid</strong>
+                        <span><b>{{ $imuValid }}</b> / {{ $totalClips }} ({{ $pct($imuValid) }}%)</span>
+                    </div>
+                    <div class="kk-bar"><span class="kk-bar-fill is-blue" style="width: {{ $pct($imuValid) }}%"></span></div>
+                </div>
+                <div class="kk-progress-item">
+                    <div class="kk-progress-row">
+                        <strong>Klip Bernarasi</strong>
+                        <span><b>{{ $narratedCount }}</b> / {{ $totalClips }} ({{ $pct($narratedCount) }}%)</span>
+                    </div>
+                    <div class="kk-bar"><span class="kk-bar-fill is-indigo" style="width: {{ $pct($narratedCount) }}%"></span></div>
+                </div>
+                <div class="kk-progress-item">
+                    <div class="kk-progress-row">
+                        <strong>Antrean Menunggu QC</strong>
+                        <span><b>{{ $pending }}</b> / {{ $totalClips }} ({{ $pct($pending) }}%)</span>
+                    </div>
+                    <div class="kk-bar"><span class="kk-bar-fill is-amber" style="width: {{ $pct($pending) }}%"></span></div>
+                </div>
+            </div>
         </section>
     </div>
-    <aside class="panel dashboard-activity" aria-labelledby="dashboard-activity-title">
-        <header class="section-heading">
-            <div><h2 id="dashboard-activity-title">Aktivitas QC</h2><p>Keputusan terbaru · WITA</p></div>
-        </header>
-        @if($recentReviews->isEmpty())
-            <p class="empty">Belum ada keputusan QC.</p>
-        @else
-            <ol class="dashboard-events">
-                @foreach($recentReviews as $review)
-                    <li>
-                        <a href="{{ route('admin.clips.show', ['clip' => $review->clip_id, 'revisi' => $review->hash]) }}">{{ $review->task_name }}</a>
-                        <div class="dashboard-event-meta">
-                            <span class="badge {{ $review->decision }}">{{ App\Models\QcReview::LABELS[$review->decision] }}</span>
-                            <time datetime="{{ $review->created_at->toAtomString() }}">{{ $review->created_at->setTimezone('Asia/Makassar')->format('d/m H:i') }}</time>
+
+    {{-- Analytics & Charts --}}
+    <div class="kk-section-label">ANALISIS &amp; GRAFIK KINERJA</div>
+    <div class="kk-analytics-grid">
+        <section class="panel padded">
+            <header class="kk-card-head">
+                <div>
+                    <h2>Rekaman Masuk (7 Hari Terakhir)</h2>
+                    <p class="muted">Distribusi klip yang diterima per hari · WITA</p>
+                </div>
+                <span class="badge">Harian</span>
+            </header>
+            <div class="kk-chart" role="img" aria-label="Grafik rekaman masuk 7 hari terakhir">
+                @foreach($dailyClips as $day)
+                    @php $h = $day['count'] > 0 ? max(12, (int) round(($day['count'] / $maxDaily) * 100)) : 4; @endphp
+                    <div class="kk-chart-col">
+                        <span class="kk-chart-val">{{ $day['count'] }}</span>
+                        <div class="kk-chart-track">
+                            <span class="kk-chart-bar @if($day['count'] === 0) is-empty @endif" style="height: {{ $h }}%"></span>
                         </div>
-                    </li>
+                        <span class="kk-chart-lbl">{{ $day['label'] }}</span>
+                    </div>
                 @endforeach
-            </ol>
-        @endif
-    </aside>
+            </div>
+        </section>
+
+        <section class="panel">
+            <header class="section-heading">
+                <div>
+                    <h2>Aktivitas QC Terbaru</h2>
+                    <p class="muted">Keputusan peninjauan terakhir · WITA</p>
+                </div>
+                <a href="{{ route('admin.clips') }}">Semua</a>
+            </header>
+            @if($recentReviews->isEmpty())
+                <p class="empty">Belum ada keputusan QC.</p>
+            @else
+                <ol class="dashboard-events">
+                    @foreach($recentReviews as $review)
+                        <li>
+                            <a href="{{ route('admin.clips.show', ['clip' => $review->clip_id, 'revisi' => $review->hash]) }}">{{ $review->task_name }}</a>
+                            <div class="dashboard-event-meta">
+                                <span class="badge {{ $review->decision }}">{{ App\Models\QcReview::LABELS[$review->decision] }}</span>
+                                <time datetime="{{ $review->created_at->toAtomString() }}">{{ $review->created_at->setTimezone('Asia/Makassar')->format('d/m H:i') }}</time>
+                            </div>
+                        </li>
+                    @endforeach
+                </ol>
+            @endif
+        </section>
+    </div>
+
+    {{-- Pending Queue --}}
+    <section class="panel">
+        <header class="section-heading">
+            <h2>Antrean QC Menunggu Keputusan</h2>
+            <a href="{{ route('admin.clips', ['status' => 'pending']) }}">Lihat semua antrean</a>
+        </header>
+        @include('admin.partials.clip-table', ['empty' => 'Antrean QC kosong.'])
+    </section>
+
+    {{-- System Stats Row --}}
+    <div class="kk-section-label">STATISTIK STRUKTUR SISTEM</div>
+    <div class="kk-stats-grid">
+        <div class="panel kk-stat-tile">
+            <div>
+                <span class="kk-stat-kicker">TOTAL KONTRIBUTOR</span>
+                <strong>{{ number_format($totalContributors, 0, ',', '.') }}</strong>
+                <span class="muted">Akun Mobile Terdaftar</span>
+            </div>
+            <span class="kk-stat-icon is-blue" aria-hidden="true">👤</span>
+        </div>
+        <div class="panel kk-stat-tile">
+            <div>
+                <span class="kk-stat-kicker">TOTAL REKAMAN</span>
+                <strong>{{ number_format($totalClips, 0, ',', '.') }}</strong>
+                <span class="muted">Klip Terindeks</span>
+            </div>
+            <span class="kk-stat-icon is-indigo" aria-hidden="true">🎬</span>
+        </div>
+        <div class="panel kk-stat-tile">
+            <div>
+                <span class="kk-stat-kicker">SYSTEM ENGINE</span>
+                <strong>Laravel {{ app()->version() }}</strong>
+                <span class="badge">● Engine Active</span>
+            </div>
+            <span class="kk-stat-icon is-purple" aria-hidden="true">⚙</span>
+        </div>
+        <div class="panel kk-stat-tile">
+            <div>
+                <span class="kk-stat-kicker">STATUS SERVER</span>
+                <span class="badge approved">● SECURED</span>
+                <span class="muted">Proteksi &amp; Auth Aktif</span>
+            </div>
+            <span class="kk-stat-icon is-green" aria-hidden="true">🛡</span>
+        </div>
+    </div>
 </div>
 @endsection
