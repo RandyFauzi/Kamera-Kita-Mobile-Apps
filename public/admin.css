@@ -333,3 +333,22 @@ summary { cursor: pointer; font-weight: 650; min-height: 38px; }
 .kk-option-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kk-option-check { width: 1rem; height: 1rem; color: var(--blue); flex-shrink: 0; }
 .kk-popover-empty { padding: 1rem; text-align: center; font-size: .8rem; color: #94a3b8; }
+
+/* Reusable Modern Modal & Soft Form Fields */
+.kk-modal-backdrop { position: fixed; inset: 0; z-index: 9000; background: rgba(15, 23, 42, .45); backdrop-filter: blur(4px); display: grid; place-items: center; padding: 1.25rem; opacity: 0; transition: opacity .16s ease; }
+.kk-modal-backdrop[hidden] { display: none; }
+.kk-modal-backdrop.is-open { opacity: 1; }
+.kk-modal { width: min(100%, 34rem); background: #fff; border: 1px solid var(--line); border-radius: 20px; box-shadow: 0 28px 64px -16px rgba(15, 23, 42, .25); overflow: hidden; }
+.kk-modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; padding: 1.25rem 1.4rem; border-bottom: 1px solid #f1f5f9; }
+.kk-modal-title-wrap { display: flex; align-items: center; gap: .85rem; }
+.kk-modal-title-wrap h2 { font-size: 1.08rem; }
+.kk-modal-title-wrap p { margin: .15rem 0 0; font-size: .84rem; }
+.kk-modal-close { width: 2.1rem; height: 2.1rem; min-height: 0; padding: 0; border: 0; background: #f8fafc; color: var(--muted); border-radius: 10px; font-size: 1.25rem; line-height: 1; }
+.kk-modal-close:hover { background: #f1f5f9; color: var(--ink); }
+.kk-modal-form { padding: 1.35rem 1.4rem; display: grid; gap: .95rem; }
+.kk-field { display: grid; gap: .35rem; }
+.kk-field input, .kk-field textarea { background: #f8fafc; border-color: #e2e8f0; border-radius: 11px; padding: .58rem .85rem; }
+.kk-field input:focus, .kk-field textarea:focus { outline: none; background: #fff; border-color: var(--blue); box-shadow: 0 0 0 3px rgba(37, 99, 235, .14); }
+.kk-field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .85rem; }
+.kk-modal-foot { display: flex; justify-content: flex-end; gap: .6rem; padding-top: .5rem; margin-top: .25rem; border-top: 1px solid #f1f5f9; }
+@media (max-width: 560px) { .kk-field-row { grid-template-columns: minmax(0, 1fr); } }

@@ -1,11 +1,20 @@
 @extends('admin.layout')
 @section('title', 'Kontributor')
 @section('content')
-@php $hasFilter = !empty($filters['q']) || !empty($filters['status']); @endphp
+@php
+    $hasFilter = !empty($filters['q']) || !empty($filters['status']);
+    $openCreateModal = $errors->hasAny(['name', 'email', 'password']);
+@endphp
 
 <div class="kk-dashboard">
     <header class="page-heading">
         <p class="muted">Kelola akses akun kontributor, status aktif, dan pembuatan akun pilot aplikasi Mobile.</p>
+        <div class="actions">
+            <button type="button" class="primary" data-modal-open="modal-create-pilot">
+                <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                <span>Buat Akun Pilot</span>
+            </button>
+        </div>
     </header>
 
     {{-- Summary Stat Cards --}}
@@ -44,117 +53,166 @@
         </div>
     </div>
 
-    <div class="account-grid">
-        <section class="panel">
-            <header class="section-heading">
-                <div>
-                    <h2>Daftar Akun Kontributor</h2>
-                    <p class="muted">{{ number_format($contributors->total(), 0, ',', '.') }} akun ditemukan</p>
-                </div>
-            </header>
+    {{-- Full-width Contributor Table --}}
+    <section class="panel">
+        <header class="section-heading">
+            <div>
+                <h2>Daftar Akun Kontributor</h2>
+                <p class="muted">{{ number_format($contributors->total(), 0, ',', '.') }} akun ditemukan</p>
+            </div>
+        </header>
 
-            <form method="get" action="{{ route('admin.contributors') }}" class="toolbar-row" style="border-bottom: 1px solid var(--line);">
-                <div class="search-wrap" style="grid-column: span 2;">
-                    <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
-                    <input type="search" name="q" value="{{ $filters['q'] ?? '' }}" aria-label="Cari nama atau email" placeholder="Cari nama atau email kontributor..." maxlength="120">
-                </div>
-                <select name="status" aria-label="Filter status akun">
-                    <option value="">Semua status</option>
-                    <option value="active" @selected(($filters['status'] ?? '') === 'active')>Aktif</option>
-                    <option value="suspended" @selected(($filters['status'] ?? '') === 'suspended')>Ditangguhkan</option>
-                </select>
-                <div class="actions">
-                    <button class="primary" type="submit">Cari</button>
-                    @if($hasFilter)<a class="button" href="{{ route('admin.contributors') }}">Reset</a>@endif
-                </div>
-            </form>
+        <form method="get" action="{{ route('admin.contributors') }}" class="toolbar-row" style="border-bottom: 1px solid var(--line);">
+            <div class="search-wrap" style="grid-column: span 2;">
+                <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+                <input type="search" name="q" value="{{ $filters['q'] ?? '' }}" aria-label="Cari nama atau email" placeholder="Cari nama atau email kontributor..." maxlength="120">
+            </div>
+            <select name="status" aria-label="Filter status akun">
+                <option value="">Semua status</option>
+                <option value="active" @selected(($filters['status'] ?? '') === 'active')>Aktif</option>
+                <option value="suspended" @selected(($filters['status'] ?? '') === 'suspended')>Ditangguhkan</option>
+            </select>
+            <div class="actions">
+                <button class="primary" type="submit">Cari</button>
+                @if($hasFilter)<a class="button" href="{{ route('admin.contributors') }}">Reset</a>@endif
+            </div>
+        </form>
 
-            @if($contributors->isEmpty())
-                <div class="kk-empty-state">
-                    <div class="kk-empty-icon" aria-hidden="true">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-                    </div>
-                    <h3>Belum ada akun kontributor</h3>
-                    <p class="muted">
-                        @if($hasFilter)
-                            Tidak ada akun yang sesuai dengan filter pencarian Anda.
-                        @else
-                            Buat akun pilot baru melalui formulir di sebelah kanan agar kontributor dapat masuk di aplikasi Mobile.
-                        @endif
-                    </p>
-                    @if($hasFilter)<a class="button" href="{{ route('admin.contributors') }}">Reset Filter</a>@endif
+        @if($contributors->isEmpty())
+            <div class="kk-empty-state">
+                <div class="kk-empty-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
                 </div>
-            @else
-                <table class="data">
-                    <thead>
-                        <tr>
-                            <th scope="col">Kontributor</th>
-                            <th scope="col">Klip</th>
-                            <th scope="col">Status</th>
-                            <th scope="col" class="col-action">Tindakan</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                    @foreach($contributors as $person)
-                        @php $pInitial = strtoupper(substr($person->name, 0, 1)); @endphp
-                        <tr>
-                            <th scope="row">
-                                <div class="owner-cell">
-                                    <span class="owner-dot" aria-hidden="true">{{ $pInitial }}</span>
-                                    <div>
-                                        <div class="owner-name">{{ $person->name }}</div>
-                                        <div class="row-meta">
-                                            {{ $person->email }}
-                                            @if($person->height_cm) · {{ $person->height_cm }} cm @endif
-                                        </div>
+                <h3>Belum ada akun kontributor</h3>
+                <p class="muted">
+                    @if($hasFilter)
+                        Tidak ada akun yang sesuai dengan filter pencarian Anda.
+                    @else
+                        Tambahkan akun pilot pertama agar kontributor dapat login dan mengunggah rekaman dari aplikasi Mobile.
+                    @endif
+                </p>
+                @if($hasFilter)
+                    <a class="button" href="{{ route('admin.contributors') }}">Reset Filter</a>
+                @else
+                    <button type="button" class="primary" data-modal-open="modal-create-pilot">+ Buat Akun Pilot</button>
+                @endif
+            </div>
+        @else
+            <table class="data">
+                <thead>
+                    <tr>
+                        <th scope="col">Kontributor</th>
+                        <th scope="col">Klip</th>
+                        <th scope="col">Status</th>
+                        <th scope="col" class="col-action">Tindakan</th>
+                    </tr>
+                </thead>
+                <tbody>
+                @foreach($contributors as $person)
+                    @php $pInitial = strtoupper(substr($person->name, 0, 1)); @endphp
+                    <tr>
+                        <th scope="row">
+                            <div class="owner-cell">
+                                <span class="owner-dot" aria-hidden="true">{{ $pInitial }}</span>
+                                <div>
+                                    <div class="owner-name">{{ $person->name }}</div>
+                                    <div class="row-meta">
+                                        {{ $person->email }}
+                                        @if($person->height_cm) · {{ $person->height_cm }} cm @endif
                                     </div>
                                 </div>
-                            </th>
-                            <td><span class="mobile-label">Klip</span><span class="badge">{{ $person->clips_count }} klip</span></td>
-                            <td><span class="mobile-label">Status</span><span class="badge {{ $person->active ? 'approved' : 'rejected' }}">{{ $person->active ? 'Aktif' : 'Ditangguhkan' }}</span></td>
-                            <td class="col-action">
-                                <form method="post" action="{{ route('admin.contributors.update', $person) }}">
-                                    @csrf
-                                    @method('PATCH')
-                                    <input type="hidden" name="active" value="{{ $person->active ? 0 : 1 }}">
-                                    <button type="submit" class="btn-sm" aria-label="{{ $person->active ? 'Tangguhkan' : 'Aktifkan' }} {{ $person->name }}">{{ $person->active ? 'Tangguhkan' : 'Aktifkan' }}</button>
-                                </form>
-                            </td>
-                        </tr>
-                    @endforeach
-                    </tbody>
-                </table>
-            @endif
-            {{ $contributors->links('admin.partials.pagination') }}
-        </section>
+                            </div>
+                        </th>
+                        <td><span class="mobile-label">Klip</span><span class="badge">{{ $person->clips_count }} klip</span></td>
+                        <td><span class="mobile-label">Status</span><span class="badge {{ $person->active ? 'approved' : 'rejected' }}">{{ $person->active ? 'Aktif' : 'Ditangguhkan' }}</span></td>
+                        <td class="col-action">
+                            <form method="post" action="{{ route('admin.contributors.update', $person) }}">
+                                @csrf
+                                @method('PATCH')
+                                <input type="hidden" name="active" value="{{ $person->active ? 0 : 1 }}">
+                                <button type="submit" class="btn-sm" aria-label="{{ $person->active ? 'Tangguhkan' : 'Aktifkan' }} {{ $person->name }}">{{ $person->active ? 'Tangguhkan' : 'Aktifkan' }}</button>
+                            </form>
+                        </td>
+                    </tr>
+                @endforeach
+                </tbody>
+            </table>
+        @endif
+        {{ $contributors->links('admin.partials.pagination') }}
+    </section>
+</div>
 
-        <section id="buat-akun" class="panel padded">
-            <header class="kk-card-head" style="margin-bottom: .5rem;">
+{{-- Modern Modal: Buat Akun Pilot --}}
+<div id="modal-create-pilot" class="kk-modal-backdrop @if($openCreateModal) is-open @endif" role="dialog" aria-modal="true" aria-labelledby="modal-pilot-title" @if(!$openCreateModal) hidden @endif>
+    <div class="kk-modal">
+        <header class="kk-modal-head">
+            <div class="kk-modal-title-wrap">
+                <span class="kk-stat-icon is-blue" aria-hidden="true">👤</span>
                 <div>
-                    <h2>Buat Akun Pilot</h2>
-                    <p class="muted">Akun langsung aktif untuk login di aplikasi Mobile.</p>
+                    <h2 id="modal-pilot-title">Buat Akun Pilot</h2>
+                    <p class="muted">Akun langsung aktif untuk login di aplikasi KameraKita Mobile.</p>
                 </div>
-            </header>
-            <form method="post" class="stack" action="{{ route('admin.contributors.store') }}">
-                @csrf
+            </div>
+            <button type="button" class="kk-modal-close" data-modal-close aria-label="Tutup">&times;</button>
+        </header>
+
+        <form method="post" class="kk-modal-form" action="{{ route('admin.contributors.store') }}">
+            @csrf
+            <div class="kk-field">
                 <label for="name">Nama lengkap</label>
                 <input id="name" name="name" value="{{ old('name') }}" placeholder="Contoh: Budi Santoso" maxlength="120" required>
                 @error('name')<span class="field-error">{{ $message }}</span>@enderror
+            </div>
 
+            <div class="kk-field">
                 <label for="email">Alamat email</label>
                 <input id="email" name="email" value="{{ old('email') }}" type="email" placeholder="nama@domain.com" maxlength="254" required>
                 @error('email')<span class="field-error">{{ $message }}</span>@enderror
+            </div>
 
-                <label for="password">Kata sandi (min. 12 karakter)</label>
-                <input id="password" name="password" type="password" autocomplete="new-password" minlength="12" required>
-                @error('password')<span class="field-error">{{ $message }}</span>@enderror
+            <div class="kk-field-row">
+                <div class="kk-field">
+                    <label for="password">Kata sandi</label>
+                    <input id="password" name="password" type="password" autocomplete="new-password" placeholder="Min. 12 karakter" minlength="12" required>
+                </div>
+                <div class="kk-field">
+                    <label for="password_confirmation">Konfirmasi sandi</label>
+                    <input id="password_confirmation" name="password_confirmation" type="password" autocomplete="new-password" placeholder="Ulangi kata sandi" minlength="12" required>
+                </div>
+            </div>
+            @error('password')<span class="field-error">{{ $message }}</span>@enderror
 
-                <label for="password_confirmation">Konfirmasi kata sandi</label>
-                <input id="password_confirmation" name="password_confirmation" type="password" autocomplete="new-password" minlength="12" required>
-
-                <button class="primary" type="submit">Buat Akun Pilot</button>
-            </form>
-        </section>
+            <footer class="kk-modal-foot">
+                <button type="button" class="button" data-modal-close>Batal</button>
+                <button type="submit" class="primary">Buat Akun Pilot</button>
+            </footer>
+        </form>
     </div>
 </div>
+
+<script>
+(() => {
+    document.querySelectorAll('[data-modal-open]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const modal = document.getElementById(btn.dataset.modalOpen);
+            if (!modal) return;
+            modal.hidden = false;
+            requestAnimationFrame(() => modal.classList.add('is-open'));
+            modal.querySelector('input:not([type="hidden"])')?.focus();
+        });
+    });
+    function closeModal(modal) {
+        if (!modal) return;
+        modal.classList.remove('is-open');
+        modal.hidden = true;
+    }
+    document.querySelectorAll('.kk-modal-backdrop').forEach((modal) => {
+        modal.querySelectorAll('[data-modal-close]').forEach((el) => el.addEventListener('click', () => closeModal(modal)));
+        modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(modal); });
+    });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') document.querySelectorAll('.kk-modal-backdrop.is-open').forEach(closeModal);
+    });
+})();
+</script>
 @endsection
