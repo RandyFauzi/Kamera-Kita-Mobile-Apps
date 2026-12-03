@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -92,8 +93,16 @@ class _TaskFormState extends State<TaskForm> {
   late final role = TextEditingController(
     text: widget.initial['recorder_role'],
   );
-  late final countries = const MethodChannel('kamerakita.ai/camera_sensor')
-      .invokeMapMethod<String, String>('countries');
+  late final countries = kIsWeb
+      ? Future<Map<String, String>?>.value({
+          'ID': 'Indonesia',
+          'MY': 'Malaysia',
+          'SG': 'Singapore',
+          'US': 'United States',
+          'CA': 'Canada',
+        })
+      : const MethodChannel('kamerakita.ai/camera_sensor')
+            .invokeMapMethod<String, String>('countries');
   @override
   void dispose() {
     workplace.dispose();

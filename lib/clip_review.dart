@@ -7,6 +7,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'api_client.dart';
 import 'task_metadata.dart';
 import 'narration.dart';
 
@@ -290,7 +291,7 @@ class _ClipReviewState extends State<ClipReview> {
         );
       }
     } on DioException catch (e) {
-      if (e.response?.statusCode == 401) ArchiveSession.client = null;
+      if (e.response?.statusCode == 401) ApiClient.instance.clearSession();
       rethrow;
     }
   }
@@ -551,9 +552,8 @@ class _ClipReviewState extends State<ClipReview> {
 }
 
 class ArchiveSession {
-  static Dio? client;
   static Future<Dio?> connect(BuildContext context) async {
-    if (client != null) return client;
+    if (ApiClient.instance.isAuthenticated) return ApiClient.instance.dio;
     String email = '', password = '';
     final ok = await showDialog<bool>(
       context: context,
@@ -589,32 +589,7 @@ class ArchiveSession {
       ),
     );
     if (ok != true) return null;
-    const endpoint = String.fromEnvironment(
-      'API_BASE_URL',
-      defaultValue: 'http://127.0.0.1:8000/api',
-    );
-    final uri = Uri.parse(endpoint);
-    if (uri.scheme != 'https' &&
-        !(uri.scheme == 'http' &&
-            {'localhost', '127.0.0.1', '10.0.2.2'}.contains(uri.host))) {
-      throw StateError('Server jarak jauh memerlukan HTTPS');
-    }
-    final api = Dio(
-      BaseOptions(
-        baseUrl: endpoint,
-        headers: {'Accept': 'application/json'},
-        connectTimeout: const Duration(seconds: 20),
-        sendTimeout: const Duration(minutes: 15),
-        receiveTimeout: const Duration(minutes: 3),
-      ),
-    );
-    final response = await api.post(
-      '/mobile/login',
-      data: {'email': email, 'password': password},
-    );
-    final token = response.data['token'] as String;
-    api.options.headers['Authorization'] = 'Bearer $token';
-    client = api;
-    return api;
+    await ApiClient.instance.login(email, password);
+    return ApiClient.instance.dio;
   }
 }

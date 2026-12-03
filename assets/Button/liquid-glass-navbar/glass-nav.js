@@ -1,0 +1,7 @@
+/* Set active state from your router with GlassNav.setActive(nav, 'profile'). */
+(function(){
+ function sync(nav){const item=nav.querySelector('.glass-nav__item[aria-current="page"]'),lens=nav.querySelector('.glass-nav__lens');if(!item||!lens)return;lens.style.width=item.offsetWidth+'px';lens.style.transform='translateX('+item.offsetLeft+'px)';nav.dataset.ready='true';}
+ function setActive(nav,key){const items=[...nav.querySelectorAll('.glass-nav__item')];if(!items.some(i=>i.dataset.tab===key))return false;items.forEach(i=>i.dataset.tab===key?i.setAttribute('aria-current','page'):i.removeAttribute('aria-current'));sync(nav);return true;}
+ function init(nav){if(nav.dataset.initialized)return;nav.dataset.initialized='true';nav.addEventListener('click',e=>{const item=e.target.closest('.glass-nav__item');if(!item||!nav.contains(item)||item.tagName==='A'&&(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey))return;if(item.tagName==='BUTTON'){setActive(nav,item.dataset.tab);nav.dispatchEvent(new CustomEvent('glassnav:change',{bubbles:true,detail:{tab:item.dataset.tab}}));}});sync(nav);if(window.ResizeObserver)new ResizeObserver(()=>sync(nav)).observe(nav);else window.addEventListener('resize',()=>sync(nav));}
+ window.GlassNav={init,setActive};function start(){document.querySelectorAll('.glass-nav').forEach(init);}if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();
+})();
