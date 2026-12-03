@@ -2,10 +2,7 @@
 @section('title', 'Log Audit')
 @section('content')
 <header class="page-heading">
-    <div>
-        <h1>Log Audit</h1>
-        <p>Riwayat tindakan administrator dan reviewer pada sistem KameraKita Mobile.</p>
-    </div>
+    <p class="muted">Riwayat tindakan administrator dan reviewer pada sistem KameraKita Mobile.</p>
 </header>
 
 <section class="panel">

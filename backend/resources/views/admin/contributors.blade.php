@@ -2,7 +2,7 @@
 @section('title', 'Kontributor')
 @section('content')
 <header class="page-heading">
-    <div><h1>Kontributor</h1><p>Kelola akses kontributor ke aplikasi Mobile.</p></div>
+    <p class="muted">Kelola akses kontributor ke aplikasi Mobile.</p>
     <a class="button primary" href="#buat-akun">Buat akun pilot</a>
 </header>
 <div class="account-grid">
