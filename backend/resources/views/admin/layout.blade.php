@@ -7,6 +7,7 @@
     <link rel="icon" href="{{ asset('kamerakita-logo.webp') }}" type="image/webp">
     <link rel="apple-touch-icon" href="{{ asset('kamerakita-logo.webp') }}">
     <link rel="stylesheet" href="{{ asset('admin.css') }}">
+    <script src="{{ asset('admin-select.js') }}" defer></script>
 </head>
 <body>
 <a class="skip" href="#konten">Langsung ke konten</a>
