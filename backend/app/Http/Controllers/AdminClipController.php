@@ -28,8 +28,35 @@ class AdminClipController extends Controller
     {
         Gate::authorize('viewAny', Clip::class);
 
-        $counts = DB::query()->fromSub($this->activeClips()->toBase(), 'queue')
+        $baseQuery = $this->activeClips()->toBase();
+        $counts = DB::query()->fromSub($baseQuery, 'queue')
             ->selectRaw('qc_status, count(*) as total')->groupBy('qc_status')->pluck('total', 'qc_status');
+        $imuCounts = DB::query()->fromSub($baseQuery, 'queue')
+            ->selectRaw('imu_status, count(*) as total')->groupBy('imu_status')->pluck('total', 'imu_status');
+        $narratedCount = DB::query()->fromSub($baseQuery, 'queue')
+            ->where('narrated', true)->count();
+
+        $totalClips = (int) $counts->sum();
+        $totalContributors = User::query()->count();
+        $activeContributors = User::query()->where('active', true)->count();
+
+        $today = CarbonImmutable::now('Asia/Makassar')->startOfDay();
+        $windowStart = $today->subDays(6);
+        $rawDates = Clip::query()
+            ->where('received_at', '>=', $windowStart->utc())
+            ->pluck('received_at')
+            ->countBy(fn ($dt) => CarbonImmutable::parse($dt)->setTimezone('Asia/Makassar')->format('Y-m-d'));
+
+        $dailyClips = [];
+        for ($i = 0; $i < 7; $i++) {
+            $day = $windowStart->addDays($i);
+            $key = $day->format('Y-m-d');
+            $dailyClips[] = [
+                'label' => $day->format('d M'),
+                'count' => (int) ($rawDates[$key] ?? 0),
+            ];
+        }
+
         $clips = $this->activeClips()->whereNull('qc_reviews.id')->latest('clips.received_at')->orderByDesc('clips.id')->limit(5)->get();
 
         $recentReviews = QcReview::query()
@@ -37,7 +64,11 @@ class AdminClipController extends Controller
             ->select('qc_reviews.*', 'clip_revisions.clip_id', 'clip_revisions.hash', 'clip_revisions.task_name')
             ->latest('qc_reviews.id')->limit(5)->get();
 
-        return view('admin.home', compact('counts', 'clips', 'recentReviews'));
+        return view('admin.home', compact(
+            'counts', 'imuCounts', 'narratedCount', 'totalClips',
+            'totalContributors', 'activeContributors', 'dailyClips',
+            'clips', 'recentReviews'
+        ));
     }
 
     public function index(Request $request): View
