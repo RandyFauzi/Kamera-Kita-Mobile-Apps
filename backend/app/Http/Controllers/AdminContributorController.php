@@ -13,12 +13,36 @@ use Illuminate\View\View;
 
 class AdminContributorController extends Controller
 {
-    public function index(): View
+    public function index(Request $request): View
     {
         Gate::authorize('manage', User::class);
-        $contributors = User::withCount('clips')->orderBy('name')->orderBy('id')->paginate(20);
+        $filters = $request->validate([
+            'q' => 'nullable|string|max:120',
+            'status' => 'nullable|in:active,suspended',
+        ]);
 
-        return view('admin.contributors', compact('contributors'));
+        $query = User::withCount('clips');
+        if (! empty($filters['q'])) {
+            $term = '%'.strtr(mb_strtolower($filters['q']), ['!' => '!!', '%' => '!%', '_' => '!_']).'%';
+            $query->where(function ($search) use ($term): void {
+                $search->whereRaw("lower(name) like ? escape '!'", [$term])
+                    ->orWhereRaw("lower(email) like ? escape '!'", [$term]);
+            });
+        }
+        if (($filters['status'] ?? '') === 'active') {
+            $query->where('active', true);
+        } elseif (($filters['status'] ?? '') === 'suspended') {
+            $query->where('active', false);
+        }
+
+        $contributors = $query->orderBy('name')->orderBy('id')->paginate(20)->withQueryString();
+        $stats = [
+            'total' => User::query()->count(),
+            'active' => User::query()->where('active', true)->count(),
+            'suspended' => User::query()->where('active', false)->count(),
+        ];
+
+        return view('admin.contributors', compact('contributors', 'filters', 'stats'));
     }
 
     public function store(Request $request, AdminAudit $audit): RedirectResponse
