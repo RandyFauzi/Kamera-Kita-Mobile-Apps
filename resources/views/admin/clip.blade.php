@@ -39,6 +39,7 @@
             <div class="downloads">
                 @if($hasSelectedVideo)<a href="{{ $artifactUrl($revision->narrated ? 'narration' : 'original') }}" download="{{ $revision->narrated ? 'narasi.mp4' : 'asli.mp4' }}">Unduh {{ $revision->narrated ? 'video bernarasi' : 'video asli' }}</a>@endif
                 @if($revision->narrated && $hasOriginal)<a href="{{ $artifactUrl('original') }}" download="asli.mp4">Unduh sumber asli</a>@endif
+                <a class="button" href="{{ route('admin.clips.bundle', [$clip, $revision->hash]) }}">Unduh Paket ZIP</a>
             </div>
             @if($revision->narrated && $hasOriginal)
             <details><summary>Putar sumber asli</summary>

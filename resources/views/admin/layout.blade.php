@@ -16,20 +16,36 @@
             <span>KameraKita Mobile <small>ADMIN PILOT</small></span>
         </a>
         <nav aria-label="Navigasi admin">
-            @foreach(['home' => 'Ringkasan', 'clips' => 'Rekaman', 'contributors' => 'Kontributor'] as $section => $label)
-                @if($section !== 'contributors' || auth('admin')->user()->can('manage', App\Models\User::class))
-                    <a href="{{ route('admin.'.$section) }}" @if(request()->routeIs('admin.'.$section, 'admin.'.$section.'.*')) aria-current="page" @endif>{{ $label }}</a>
+            @php
+                $isManager = auth('admin')->user()->can('manage', App\Models\User::class);
+                $nav = [
+                    ['route' => 'home', 'label' => 'Ringkasan', 'show' => true, 'icon' => 'M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0h6'],
+                    ['route' => 'clips', 'label' => 'Rekaman', 'show' => true, 'icon' => 'M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z'],
+                    ['route' => 'contributors', 'label' => 'Kontributor', 'show' => $isManager, 'icon' => 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z'],
+                    ['route' => 'support', 'label' => 'Dukungan', 'show' => true, 'icon' => 'M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z'],
+                    ['route' => 'audit', 'label' => 'Log Audit', 'show' => $isManager, 'icon' => 'M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z'],
+                ];
+            @endphp
+            @foreach($nav as $item)
+                @if($item['show'])
+                    <a href="{{ route('admin.'.$item['route']) }}" @if(request()->routeIs('admin.'.$item['route'], 'admin.'.$item['route'].'.*')) aria-current="page" @endif>
+                        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ $item['icon'] }}"/></svg>
+                        <span>{{ $item['label'] }}</span>
+                    </a>
                 @endif
             @endforeach
         </nav>
         <form class="signout" method="post" action="{{ route('admin.logout') }}">
             @csrf
-            <span>{{ auth('admin')->user()->email }}</span>
+            <div class="admin-pill">
+                <span class="admin-email">{{ auth('admin')->user()->email }}</span>
+                <small>{{ strtoupper(auth('admin')->user()->role) }}</small>
+            </div>
             <button type="submit">Keluar</button>
         </form>
     </aside>
     <main id="konten" tabindex="-1" class="main">
-        <header class="topline"><span>Operasional Mobile</span><span>WITA · Asia/Makassar</span></header>
+        <header class="topline"><span>Operasional Mobile · Pilot 1618</span><span>WITA · Asia/Makassar</span></header>
         @if(session('status'))<p class="notice success" role="status">{{ session('status') }}</p>@endif
         @include('admin.partials.errors')
         @yield('content')

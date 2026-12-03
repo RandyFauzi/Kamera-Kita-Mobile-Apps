@@ -4,8 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Models\Clip;
 use App\Models\QcReview;
+use App\Models\User;
 use App\Services\AdminAudit;
 use App\Services\ClipArchive;
+use App\Services\ImuCsv;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -17,6 +19,8 @@ use Illuminate\View\View;
 use JsonException;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+use ZipArchive;
 
 class AdminClipController extends Controller
 {
@@ -39,40 +43,42 @@ class AdminClipController extends Controller
     public function index(Request $request): View
     {
         Gate::authorize('viewAny', Clip::class);
-        $filters = $request->validate([
-            'q' => 'nullable|string|max:120',
-            'status' => ['nullable', Rule::in(array_keys(QcReview::LABELS))],
-            'narrated' => 'nullable|in:0,1',
-            'date' => 'nullable|date_format:Y-m-d',
+        $filters = $this->validateFilters($request);
+        $query = $this->filteredClips($filters);
+        $clips = $query->paginate(20)->withQueryString();
+        $contributors = User::query()->orderBy('name')->get(['id', 'name', 'email']);
+
+        return view('admin.clips', compact('clips', 'filters', 'contributors'));
+    }
+
+    public function export(Request $request): StreamedResponse
+    {
+        Gate::authorize('viewAny', Clip::class);
+        $filters = $this->validateFilters($request);
+        $rows = $this->filteredClips($filters)->get();
+        $filename = 'laporan-rekaman-'.now('Asia/Makassar')->format('Ymd-His').'.csv';
+
+        return response()->streamDownload(function () use ($rows): void {
+            $out = fopen('php://output', 'wb');
+            fputcsv($out, ['UUID Klip', 'Tugas', 'Kontributor', 'Email', 'Versi', 'Status QC', 'Status IMU', 'Data Tes', 'Masuk (WITA)']);
+            foreach ($rows as $clip) {
+                fputcsv($out, [
+                    $clip->uuid,
+                    $this->safeCsvCell($clip->task_name),
+                    $this->safeCsvCell($clip->owner->name ?? ''),
+                    $this->safeCsvCell($clip->owner->email ?? ''),
+                    $clip->narrated ? 'Bernarasi' : 'Asli',
+                    QcReview::LABELS[$clip->qc_status] ?? $clip->qc_status,
+                    ImuCsv::LABELS[$clip->imu_status] ?? $clip->imu_status,
+                    $clip->synthetic ? 'Ya' : 'Tidak',
+                    $clip->received_at->setTimezone('Asia/Makassar')->format('Y-m-d H:i:s'),
+                ]);
+            }
+            fclose($out);
+        }, $filename, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+            'Cache-Control' => 'private, no-store',
         ]);
-
-        $query = $this->activeClips();
-        if (! empty($filters['q'])) {
-            $term = '%'.strtr(mb_strtolower($filters['q']), ['!' => '!!', '%' => '!%', '_' => '!_']).'%';
-            $query->where(function (Builder $search) use ($term): void {
-                $search->whereRaw("lower(clip_revisions.task_name) like ? escape '!'", [$term])
-                    ->orWhereRaw("lower(clips.uuid) like ? escape '!'", [$term])
-                    ->orWhereHas('owner', fn (Builder $owner) => $owner
-                        ->whereRaw("lower(name) like ? escape '!'", [$term])
-                        ->orWhereRaw("lower(email) like ? escape '!'", [$term]));
-            });
-        }
-        if (! empty($filters['status'])) {
-            $filters['status'] === 'pending'
-                ? $query->whereNull('qc_reviews.id')
-                : $query->where('qc_reviews.decision', $filters['status']);
-        }
-        if (isset($filters['narrated'])) {
-            $query->where('clip_revisions.narrated', (bool) $filters['narrated']);
-        }
-        if (! empty($filters['date'])) {
-            $day = CarbonImmutable::parse($filters['date'], 'Asia/Makassar')->startOfDay();
-            $query->where('clips.received_at', '>=', $day->utc())->where('clips.received_at', '<', $day->addDay()->utc());
-        }
-
-        $clips = $query->latest('clips.received_at')->orderByDesc('clips.id')->paginate(20)->withQueryString();
-
-        return view('admin.clips', compact('clips', 'filters'));
     }
 
     public function show(Request $request, Clip $clip, ClipArchive $archive): View
@@ -143,6 +149,69 @@ class AdminClipController extends Controller
         return response()->download($file, basename($relative), $headers + ['Content-Type' => 'application/octet-stream']);
     }
 
+    public function bundle(Clip $clip, string $hash, ClipArchive $archive): BinaryFileResponse
+    {
+        Gate::authorize('download', $clip);
+        $revision = $clip->revisions()->where('hash', $hash)->firstOrFail();
+        $base = $archive->base($clip->user_id, $clip->uuid);
+
+        abort_unless(class_exists(ZipArchive::class), 500, 'Ekstensi ZIP tidak tersedia di server.');
+
+        $tempPath = tempnam(sys_get_temp_dir(), 'kk_zip_');
+        if ($tempPath === false) {
+            throw new RuntimeException('Gagal membuat berkas ZIP sementara.');
+        }
+
+        $zip = new ZipArchive;
+        if ($zip->open($tempPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+            @unlink($tempPath);
+            throw new RuntimeException('Gagal membuka arsip ZIP.');
+        }
+
+        $candidates = [
+            'source/video.mp4' => 'video-asli.mp4',
+            'source/imu.csv' => 'imu.csv',
+            'source/manifest.json' => 'manifest.json',
+            "revisions/$hash/metadata.json" => 'metadata.json',
+            "revisions/$hash/inspection.json" => 'inspection.json',
+            "revisions/$hash/review.json" => 'review.json',
+        ];
+        if ($revision->narrated) {
+            try {
+                $narration = $archive->narration($base, $hash);
+                if ($narration !== null) {
+                    $candidates[$narration] = 'video-narasi.mp4';
+                }
+            } catch (JsonException|RuntimeException) {
+                // Skip invalid narration reference when bundling available artifacts.
+            }
+        }
+        foreach ($archive->consentNames($base, $hash) as $consentName) {
+            $candidates["revisions/$hash/consent/$consentName"] = "consent/$consentName";
+        }
+
+        $added = 0;
+        foreach ($candidates as $relative => $entryName) {
+            $file = $archive->file($base, $relative);
+            if ($file !== null && $zip->addFile($file, $entryName)) {
+                $added++;
+            }
+        }
+        $zip->close();
+
+        if ($added === 0) {
+            @unlink($tempPath);
+            abort(404, 'Tidak ada artefak yang tersedia untuk dikemas.');
+        }
+
+        $downloadName = sprintf('klip-%s-%s.zip', $clip->uuid, substr($hash, 0, 8));
+
+        return response()->download($tempPath, $downloadName, [
+            'Content-Type' => 'application/zip',
+            'Cache-Control' => 'private, no-store',
+        ])->deleteFileAfterSend(true);
+    }
+
     public function review(Request $request, Clip $clip, string $hash, AdminAudit $audit): RedirectResponse
     {
         Gate::authorize('review', $clip);
@@ -169,6 +238,79 @@ class AdminClipController extends Controller
         }, 3);
 
         return redirect()->route('admin.clips.show', ['clip' => $clip, 'revisi' => $hash])->with('status', 'Keputusan QC tersimpan.');
+    }
+
+    private function validateFilters(Request $request): array
+    {
+        return $request->validate([
+            'q' => 'nullable|string|max:120',
+            'status' => ['nullable', Rule::in(array_keys(QcReview::LABELS))],
+            'imu' => ['nullable', Rule::in(array_keys(ImuCsv::LABELS))],
+            'narrated' => 'nullable|in:0,1',
+            'synthetic' => 'nullable|in:0,1',
+            'contributor' => 'nullable|integer|min:1',
+            'date' => 'nullable|date_format:Y-m-d',
+            'date_from' => 'nullable|date_format:Y-m-d',
+            'date_to' => 'nullable|date_format:Y-m-d',
+            'sort' => 'nullable|in:latest,oldest,task',
+        ]);
+    }
+
+    private function filteredClips(array $filters): Builder
+    {
+        $query = $this->activeClips();
+
+        if (! empty($filters['q'])) {
+            $term = '%'.strtr(mb_strtolower($filters['q']), ['!' => '!!', '%' => '!%', '_' => '!_']).'%';
+            $query->where(function (Builder $search) use ($term): void {
+                $search->whereRaw("lower(clip_revisions.task_name) like ? escape '!'", [$term])
+                    ->orWhereRaw("lower(clips.uuid) like ? escape '!'", [$term])
+                    ->orWhereHas('owner', fn (Builder $owner) => $owner
+                        ->whereRaw("lower(name) like ? escape '!'", [$term])
+                        ->orWhereRaw("lower(email) like ? escape '!'", [$term]));
+            });
+        }
+        if (! empty($filters['status'])) {
+            $filters['status'] === 'pending'
+                ? $query->whereNull('qc_reviews.id')
+                : $query->where('qc_reviews.decision', $filters['status']);
+        }
+        if (! empty($filters['imu'])) {
+            $query->where('clip_revisions.imu_status', $filters['imu']);
+        }
+        if (isset($filters['narrated'])) {
+            $query->where('clip_revisions.narrated', (bool) $filters['narrated']);
+        }
+        if (isset($filters['synthetic'])) {
+            $query->where('clips.synthetic', (bool) $filters['synthetic']);
+        }
+        if (! empty($filters['contributor'])) {
+            $query->where('clips.user_id', (int) $filters['contributor']);
+        }
+        if (! empty($filters['date'])) {
+            $day = CarbonImmutable::parse($filters['date'], 'Asia/Makassar')->startOfDay();
+            $query->where('clips.received_at', '>=', $day->utc())->where('clips.received_at', '<', $day->addDay()->utc());
+        } else {
+            if (! empty($filters['date_from'])) {
+                $from = CarbonImmutable::parse($filters['date_from'], 'Asia/Makassar')->startOfDay();
+                $query->where('clips.received_at', '>=', $from->utc());
+            }
+            if (! empty($filters['date_to'])) {
+                $to = CarbonImmutable::parse($filters['date_to'], 'Asia/Makassar')->startOfDay()->addDay();
+                $query->where('clips.received_at', '<', $to->utc());
+            }
+        }
+
+        return match ($filters['sort'] ?? 'latest') {
+            'oldest' => $query->oldest('clips.received_at')->orderBy('clips.id'),
+            'task' => $query->orderBy('clip_revisions.task_name')->latest('clips.received_at'),
+            default => $query->latest('clips.received_at')->orderByDesc('clips.id'),
+        };
+    }
+
+    private function safeCsvCell(string $value): string
+    {
+        return preg_match('/\A[=+\-@]/', $value) ? "'".$value : $value;
     }
 
     private function activeClips(): Builder
