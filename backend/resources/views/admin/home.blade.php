@@ -40,7 +40,7 @@
                 <span class="kk-glass-pill">{{ number_format($activeContributors, 0, ',', '.') }} Kontributor Aktif</span>
             </div>
             <div class="kk-hero-value-row">
-                <strong class="kk-hero-number">{{ number_format($totalClips, 0, ',', '.') }} Klip</strong>
+                <strong class="kk-hero-number" data-count-to="{{ $totalClips }}" data-count-suffix=" Klip">{{ number_format($totalClips, 0, ',', '.') }} Klip</strong>
                 <span class="kk-hero-status-pill">✓ {{ number_format($approved, 0, ',', '.') }} APPROVED</span>
             </div>
             <p class="kk-hero-sub">Total rekaman yang diterima dan diindeks di KameraKita Mobile.</p>
@@ -170,18 +170,24 @@
         <div class="panel kk-stat-tile">
             <div>
                 <span class="kk-stat-kicker">TOTAL KONTRIBUTOR</span>
-                <strong>{{ number_format($totalContributors, 0, ',', '.') }}</strong>
+                <strong data-count-to="{{ $totalContributors }}">{{ number_format($totalContributors, 0, ',', '.') }}</strong>
                 <span class="muted">Akun Mobile Terdaftar</span>
             </div>
-            <span class="kk-stat-icon is-blue" aria-hidden="true">👤</span>
+            <svg class="kk-spark" viewBox="0 0 72 26" fill="none" aria-hidden="true">
+                <path d="M2 20 C16 18, 22 9, 36 13 C48 16, 56 6, 70 4" stroke="#6366f1" stroke-width="2" stroke-linecap="round"/>
+                <circle cx="70" cy="4" r="3" fill="#6366f1"/>
+            </svg>
         </div>
         <div class="panel kk-stat-tile">
             <div>
                 <span class="kk-stat-kicker">TOTAL REKAMAN</span>
-                <strong>{{ number_format($totalClips, 0, ',', '.') }}</strong>
+                <strong data-count-to="{{ $totalClips }}">{{ number_format($totalClips, 0, ',', '.') }}</strong>
                 <span class="muted">Klip Terindeks</span>
             </div>
-            <span class="kk-stat-icon is-indigo" aria-hidden="true">🎬</span>
+            <svg class="kk-spark" viewBox="0 0 72 26" fill="none" aria-hidden="true">
+                <path d="M2 22 C18 20, 28 14, 40 16 C52 18, 60 8, 70 6" stroke="#2563eb" stroke-width="2" stroke-linecap="round"/>
+                <circle cx="70" cy="6" r="3" fill="#2563eb"/>
+            </svg>
         </div>
         <div class="panel kk-stat-tile">
             <div>
