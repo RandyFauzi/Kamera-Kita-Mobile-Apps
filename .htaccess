@@ -1,0 +1,17 @@
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Preserve Authorization header for Laravel Sanctum Bearer tokens
+    RewriteCond %{HTTP:Authorization} .
+    RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+    # Block direct web access to mobile sources, git, env, and sensitive backend folders
+    RewriteRule ^(\.env.*|\.git.*|android|assets|docs|ios|lib|test|pubspec\..*|analysis_options\.yaml|README\.md)$ - [F,L,NC]
+    RewriteRule ^backend/(\.env.*|artisan|composer\..*|package.*\.json|phpunit\.xml|vite\.config\.js|app|bootstrap|config|database|resources|routes|storage|tests|vendor)(/.*)?$ - [F,L,NC]
+
+    # Forward all requests to backend/public/
+    RewriteCond %{REQUEST_URI} !^/backend/public/
+    RewriteRule ^(.*)$ backend/public/$1 [L]
+</IfModule>
