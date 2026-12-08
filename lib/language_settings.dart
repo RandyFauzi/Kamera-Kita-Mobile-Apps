@@ -2,7 +2,6 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import 'admin_parent_accounts.dart';
 import 'capture_theme.dart';
 import 'legal_privacy.dart';
 import 'notification_settings.dart';
@@ -678,32 +677,6 @@ class SettingsScreen extends StatelessWidget {
                       onTap: () {
                         Navigator.pop(context);
                         onOpenPortal();
-                      },
-                    ),
-                    const Divider(height: 1, color: brandLine),
-                    ListTile(
-                      leading: const Icon(
-                        Icons.admin_panel_settings_outlined,
-                        color: brandDeepBlue,
-                      ),
-                      title: const Text(
-                        'Akun Induk & Sub-Akun (Admin)',
-                        style: TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                      subtitle: const Text(
-                        'Inspeksi read-only khusus Admin',
-                        style: TextStyle(fontSize: 12.5, color: brandMuted),
-                      ),
-                      trailing: const Icon(
-                        Icons.chevron_right_rounded,
-                        color: brandMuted,
-                      ),
-                      onTap: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => const AdminParentAccountsScreen(),
-                          ),
-                        );
                       },
                     ),
                     const Divider(height: 1, color: brandLine),

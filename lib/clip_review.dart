@@ -290,7 +290,7 @@ class _ClipReviewState extends State<ClipReview> {
         );
       }
     } on DioException catch (e) {
-      if (e.response?.statusCode == 401) ArchiveSession.clear();
+      if (e.response?.statusCode == 401) ArchiveSession.client = null;
       rethrow;
     }
   }
@@ -552,14 +552,6 @@ class _ClipReviewState extends State<ClipReview> {
 
 class ArchiveSession {
   static Dio? client;
-  static String? role;
-  static bool get isAdmin => role?.toLowerCase() == 'admin';
-
-  static void clear() {
-    client = null;
-    role = null;
-  }
-
   static Future<Dio?> connect(BuildContext context) async {
     if (client != null) return client;
     String email = '', password = '';
@@ -620,17 +612,9 @@ class ArchiveSession {
       '/mobile/login',
       data: {'email': email, 'password': password},
     );
-    final data = response.data;
-    final token = data['token'] as String;
-    final parsedRole = data is Map
-        ? (data['role'] ??
-                (data['user'] is Map ? data['user']['role'] : null) ??
-                (data['is_admin'] == true ? 'admin' : null))
-            ?.toString()
-        : null;
+    final token = response.data['token'] as String;
     api.options.headers['Authorization'] = 'Bearer $token';
     client = api;
-    role = parsedRole;
     return api;
   }
 }
