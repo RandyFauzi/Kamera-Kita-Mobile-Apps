@@ -4,134 +4,258 @@
 @php
     $artifactUrl = fn ($artifact) => route('admin.clips.artifact', [$clip, $revision->hash, $artifact]);
     $decision = $latest?->decision ?? 'pending';
+    $selectedDecision = old('decision', '');
+    $revisionLabel = ($revision->narrated ? 'Bernarasi' : 'Asli')
+        .' · '.substr($revision->hash, 0, 12)
+        .($revision->hash === $clip->active_hash ? ' · Aktif' : '');
 @endphp
-<a class="back" href="{{ route('admin.clips') }}">← Daftar rekaman</a>
-<header class="page-heading">
-    <div>
-        <h1>{{ $revision->task_name }}</h1>
-        <p>{{ $clip->owner->name }} · {{ $clip->received_at->setTimezone('Asia/Makassar')->format('d/m/Y H:i') }} WITA</p>
+
+<div class="kk-dashboard">
+    {{-- Top Navigation & Compact Summary Header --}}
+    <div class="kk-clip-top">
+        <a class="kk-back-pill" href="{{ route('admin.clips') }}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+            <span>Daftar Rekaman</span>
+        </a>
     </div>
-    <div class="actions">
-        @if($clip->synthetic)<span class="badge pending">Data tes</span>@endif
-        <span class="badge {{ $decision }}">{{ App\Models\QcReview::LABELS[$decision] }}</span>
+
+    <header class="panel kk-clip-hero">
+        <div class="kk-clip-hero-main">
+            <div class="kk-clip-title-row">
+                <h1>{{ $revision->task_name }}</h1>
+                <span class="badge {{ $decision }}">{{ App\Models\QcReview::LABELS[$decision] }}</span>
+                @if($clip->synthetic)<span class="badge pending">Data tes</span>@endif
+            </div>
+            <div class="kk-clip-submeta">
+                <span>{{ $clip->owner->name }}</span>
+                <span aria-hidden="true">·</span>
+                <span>{{ $clip->received_at->setTimezone('Asia/Makassar')->format('d/m/Y H:i') }} WITA</span>
+                <span aria-hidden="true">·</span>
+                <span>IMU: @include('admin.partials.imu', ['imuStatus' => $hasImu ? $revision->imu_status : 'unchecked'])</span>
+            </div>
+        </div>
+        @can('download', $clip)
+        <div class="actions">
+            <a class="button" href="{{ route('admin.clips.bundle', [$clip, $revision->hash]) }}">
+                <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+                <span>Unduh Paket ZIP</span>
+            </a>
+        </div>
+        @endcan
+    </header>
+
+    <div class="kk-clip-layout">
+        {{-- Left Column: Video Player + Metadata + Files --}}
+        <div class="kk-clip-main">
+            <section class="panel kk-clip-card">
+                <header class="kk-clip-card-head">
+                    <div>
+                        <h2>Pemutar Video</h2>
+                        <p class="muted">{{ $revision->narrated ? 'Video dengan narasi suara' : 'Video rekaman asli' }}</p>
+                    </div>
+                    @if($revisions->count() > 1)
+                        <form class="kk-rev-inline" method="get" action="{{ route('admin.clips.show', $clip) }}">
+                            <label for="revisi" class="sr-only">Pilih revisi</label>
+                            <select id="revisi" name="revisi" onchange="this.form.submit()" aria-label="Pilih revisi">
+                                @foreach($revisions as $version)
+                                <option value="{{ $version->hash }}" @selected($revision->is($version))>{{ $version->narrated ? 'Bernarasi' : 'Asli' }} · {{ substr($version->hash, 0, 12) }}{{ $version->hash === $clip->active_hash ? ' · Aktif' : '' }}</option>
+                                @endforeach
+                            </select>
+                            <noscript><button type="submit" class="btn-sm">Buka</button></noscript>
+                        </form>
+                    @else
+                        <span class="badge">{{ $revisionLabel }}</span>
+                    @endif
+                </header>
+
+                <div class="kk-clip-body">
+                    @can('download', $clip)
+                        @if($hasSelectedVideo)
+                            <video class="video" aria-label="{{ $revision->narrated ? 'Video bernarasi' : 'Video asli' }}" controls preload="metadata" playsinline src="{{ $artifactUrl($revision->narrated ? 'narration' : 'original') }}"></video>
+                        @else
+                            <p class="notice failure">Video revisi ini tidak tersedia di arsip.</p>
+                        @endif
+
+                        <div class="kk-clip-actions-bar">
+                            @if($hasSelectedVideo)
+                                <a class="btn-sm" href="{{ $artifactUrl($revision->narrated ? 'narration' : 'original') }}" download="{{ $revision->narrated ? 'narasi.mp4' : 'asli.mp4' }}">Unduh {{ $revision->narrated ? 'Video Bernarasi' : 'Video Asli' }}</a>
+                            @endif
+                            @if($revision->narrated && $hasOriginal)
+                                <a class="btn-sm" href="{{ $artifactUrl('original') }}" download="asli.mp4">Unduh Sumber Asli</a>
+                            @endif
+                            @if($hasImu)
+                                <a class="btn-sm" href="{{ $artifactUrl('imu') }}">Unduh CSV IMU</a>
+                            @endif
+                            @if($documents['metadata'] !== null)
+                                <a class="btn-sm" href="{{ $artifactUrl('metadata') }}">Metadata JSON</a>
+                            @endif
+                            @if($hasManifest)
+                                <a class="btn-sm" href="{{ $artifactUrl('manifest') }}">Manifest</a>
+                            @endif
+                        </div>
+
+                        @if($revision->narrated && $hasOriginal)
+                            <details class="kk-clip-details">
+                                <summary>Putar video sumber asli (tanpa narasi)</summary>
+                                <video class="video" aria-label="Video sumber asli" controls preload="none" playsinline src="{{ $artifactUrl('original') }}"></video>
+                            </details>
+                        @endif
+                    @else
+                        <p class="empty">Pemutaran dan unduhan tersedia bagi reviewer dan administrator.</p>
+                    @endcan
+                </div>
+            </section>
+
+            {{-- Metadata & Supporting Info --}}
+            <section class="panel kk-clip-card">
+                <header class="kk-clip-card-head">
+                    <div>
+                        <h2>Informasi Rekaman</h2>
+                        <p class="muted">Detail perangkat, resolusi, validasi IMU, dan dokumen persetujuan.</p>
+                    </div>
+                </header>
+
+                <div class="kk-clip-body">
+                    @if($documents['metadata'] !== null)
+                        <dl class="kk-meta-grid">
+                        @foreach(['category' => 'Kategori', 'workplace_type' => 'Tempat Kerja', 'country' => 'Negara', 'recorder_role' => 'Peran Perekam', 'device' => 'Perangkat', 'duration' => 'Durasi (detik)', 'resolution' => 'Resolusi', 'fps' => 'FPS'] as $field => $label)
+                            <div class="kk-meta-item">
+                                <dt>{{ $label }}</dt>
+                                <dd>{{ is_scalar($documents['metadata'][$field] ?? null) ? $documents['metadata'][$field] : '—' }}</dd>
+                            </div>
+                        @endforeach
+                        </dl>
+                    @else
+                        <p class="notice failure">Metadata arsip tidak tersedia.</p>
+                    @endif
+
+                    <div class="kk-clip-subbox">
+                        <div class="kk-clip-subbox-row">
+                            <span class="kk-sub-label">Validasi IMU</span>
+                            <div class="kk-sub-val">
+                                @include('admin.partials.imu', ['imuStatus' => $hasImu ? $revision->imu_status : 'unchecked'])
+                                @if($hasImu && $revision->imu_status === 'valid')
+                                    <span class="muted">ACCEL &amp; GYRO berurutan per kanal</span>
+                                @elseif(!$hasImu)
+                                    <span class="muted">Berkas CSV IMU tidak tersedia</span>
+                                @endif
+                            </div>
+                        </div>
+
+                        <div class="kk-clip-subbox-row">
+                            <span class="kk-sub-label">Persetujuan</span>
+                            <div class="kk-sub-val">
+                                @if(count($consents))
+                                    <span>{{ count($consents) }} dokumen tersedia</span>
+                                    @can('download', $clip)
+                                        <div class="kk-consent-pills">
+                                            @foreach($consents as $name)
+                                                <a class="btn-sm" href="{{ $artifactUrl($name) }}">Unduh Persetujuan {{ $loop->iteration }} ({{ strtoupper(pathinfo($name, PATHINFO_EXTENSION)) }})</a>
+                                            @endforeach
+                                        </div>
+                                    @endcan
+                                @else
+                                    <span class="muted">Belum ada dokumen pada revisi ini</span>
+                                @endif
+                            </div>
+                        </div>
+                    </div>
+
+                    {{-- Technical / Raw Details Collapsed by Default --}}
+                    <details class="kk-clip-details">
+                        <summary>Detail Teknis &amp; Laporan APK</summary>
+                        <div class="kk-tech-meta">
+                            <div><span class="muted">ID Klip:</span> <span class="mono">{{ $clip->uuid }}</span></div>
+                            <div><span class="muted">Hash Revisi:</span> <span class="mono">{{ $revision->hash }}</span></div>
+                        </div>
+                        @foreach(['inspection' => 'Inspeksi yang dilaporkan APK', 'review' => 'Peninjauan yang dilaporkan APK'] as $name => $label)
+                            <details class="kk-clip-details">
+                                <summary>{{ $label }}</summary>
+                                @if($documents[$name] !== null)
+                                    <pre class="kk-json-pre">{{ json_encode((object) $documents[$name], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) }}</pre>
+                                    @can('download', $clip)<a class="btn-sm" href="{{ $artifactUrl($name) }}">Unduh JSON</a>@endcan
+                                @else
+                                    <p class="muted">Berkas laporan APK tidak tersedia.</p>
+                                @endif
+                            </details>
+                        @endforeach
+                    </details>
+                </div>
+            </section>
+        </div>
+
+        {{-- Right Column: Sticky 1-Click QC Decision & History --}}
+        <aside class="kk-clip-side">
+            <section class="panel kk-clip-card kk-qc-sticky">
+                <header class="kk-clip-card-head">
+                    <div>
+                        <h2>Keputusan QC</h2>
+                        <p class="muted">Pilih status untuk revisi yang sedang dibuka.</p>
+                    </div>
+                </header>
+
+                <div class="kk-clip-body">
+                    @can('review', $clip)
+                    <form method="post" class="kk-qc-form" action="{{ route('admin.clips.review', [$clip, $revision->hash]) }}">
+                        @csrf
+                        <fieldset class="kk-qc-fieldset">
+                            <legend class="sr-only">Pilih keputusan QC</legend>
+                            <div class="kk-qc-options" role="radiogroup" aria-label="Keputusan QC">
+                                <label class="kk-qc-opt is-approved">
+                                    <input type="radio" name="decision" value="approved" required @checked($selectedDecision === 'approved')>
+                                    <span class="kk-qc-opt-box">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
+                                        <span>Lulus</span>
+                                    </span>
+                                </label>
+                                <label class="kk-qc-opt is-revision">
+                                    <input type="radio" name="decision" value="revision_requested" required @checked($selectedDecision === 'revision_requested')>
+                                    <span class="kk-qc-opt-box">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 4v6h6M23 20v-6h-6"/><path d="M20.49 9A9 9 0 005.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 013.51 15"/></svg>
+                                        <span>Perlu revisi</span>
+                                    </span>
+                                </label>
+                                <label class="kk-qc-opt is-rejected">
+                                    <input type="radio" name="decision" value="rejected" required @checked($selectedDecision === 'rejected')>
+                                    <span class="kk-qc-opt-box">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                                        <span>Ditolak</span>
+                                    </span>
+                                </label>
+                            </div>
+                            @error('decision')<span class="field-error">{{ $message }}</span>@enderror
+                        </fieldset>
+
+                        <div class="kk-field">
+                            <label for="reason">Catatan / Alasan</label>
+                            <textarea id="reason" name="reason" rows="3" maxlength="2000" placeholder="Tulis catatan QC (wajib untuk Perlu revisi &amp; Ditolak)..." aria-describedby="reason-hint" @error('reason') aria-invalid="true" @enderror>{{ old('reason') }}</textarea>
+                            <span class="muted" id="reason-hint" style="font-size:.78rem">Wajib diisi jika memilih Perlu revisi atau Ditolak.</span>
+                            @error('reason')<span class="field-error">{{ $message }}</span>@enderror
+                        </div>
+
+                        <button class="primary" type="submit" style="width:100%">Simpan Keputusan</button>
+                    </form>
+                    @endcan
+
+                    <div class="kk-qc-history">
+                        <h3>Riwayat Keputusan</h3>
+                        @forelse($history as $review)
+                            <article class="kk-history-item">
+                                <div class="kk-history-head">
+                                    <span class="badge {{ $review->decision }}">{{ App\Models\QcReview::LABELS[$review->decision] }}</span>
+                                    <span class="muted">{{ $review->created_at->setTimezone('Asia/Makassar')->format('d/m/Y H:i') }} WITA</span>
+                                </div>
+                                <div class="kk-history-by">{{ $review->reviewer->email }}</div>
+                                @if($review->reason)<p class="kk-history-note">{{ $review->reason }}</p>@endif
+                            </article>
+                        @empty
+                            <p class="muted" style="margin:.4rem 0 0;font-size:.86rem">Belum ada keputusan untuk revisi ini.</p>
+                        @endforelse
+                        {{ $history->links('admin.partials.pagination') }}
+                    </div>
+                </div>
+            </section>
+        </aside>
     </div>
-</header>
-<div class="review-grid">
-    <section class="panel padded">
-        <h2>Video dan revisi</h2>
-        <form class="revision-picker" method="get" action="{{ route('admin.clips.show', $clip) }}">
-            <label for="revisi">Pilih revisi</label>
-            <div class="actions">
-                <select id="revisi" name="revisi">
-                    @foreach($revisions as $version)
-                    <option value="{{ $version->hash }}" @selected($revision->is($version))>{{ $version->narrated ? 'Bernarasi' : 'Asli' }} · {{ substr($version->hash, 0, 12) }}{{ $version->hash === $clip->active_hash ? ' · Aktif' : '' }}</option>
-                    @endforeach
-                </select>
-                <button type="submit">Buka</button>
-            </div>
-        </form>
-        @can('download', $clip)
-            @if($hasSelectedVideo)
-            <video class="video" aria-label="{{ $revision->narrated ? 'Video bernarasi' : 'Video asli' }}" controls preload="metadata" playsinline src="{{ $artifactUrl($revision->narrated ? 'narration' : 'original') }}"></video>
-            @else
-            <p class="notice failure">Video revisi ini tidak tersedia di arsip.</p>
-            @endif
-            <div class="downloads">
-                @if($hasSelectedVideo)<a href="{{ $artifactUrl($revision->narrated ? 'narration' : 'original') }}" download="{{ $revision->narrated ? 'narasi.mp4' : 'asli.mp4' }}">Unduh {{ $revision->narrated ? 'video bernarasi' : 'video asli' }}</a>@endif
-                @if($revision->narrated && $hasOriginal)<a href="{{ $artifactUrl('original') }}" download="asli.mp4">Unduh sumber asli</a>@endif
-                <a class="button" href="{{ route('admin.clips.bundle', [$clip, $revision->hash]) }}">Unduh Paket ZIP</a>
-            </div>
-            @if($revision->narrated && $hasOriginal)
-            <details><summary>Putar sumber asli</summary>
-                <video class="video" aria-label="Video sumber asli" controls preload="none" playsinline src="{{ $artifactUrl('original') }}"></video>
-            </details>
-            @endif
-        @else
-            <p class="empty">Pemutaran dan unduhan tersedia bagi reviewer dan administrator.</p>
-        @endcan
-        <p class="mono muted">Klip {{ $clip->uuid }}</p>
-        <p class="mono muted">Revisi {{ $revision->hash }}</p>
-        <p class="muted">Unggahan diterima.</p>
-        <p class="muted">Klip pilot ini belum ditautkan ke proyek, penugasan, atau versi SOP.</p>
-    </section>
-    <section class="panel padded">
-        <h2>Keputusan QC</h2>
-        <p class="muted">Keputusan disimpan untuk revisi yang sedang dibuka.</p>
-        @can('review', $clip)
-        <form method="post" class="stack" action="{{ route('admin.clips.review', [$clip, $revision->hash]) }}">
-            @csrf
-            <label for="decision">Keputusan</label>
-            <select id="decision" name="decision" required @error('decision') aria-invalid="true" @enderror>
-                <option value="">Pilih keputusan</option>
-                @foreach(array_slice(App\Models\QcReview::LABELS, 1, null, true) as $key => $label)
-                    <option value="{{ $key }}" @selected(old('decision') === $key)>{{ $label }}</option>
-                @endforeach
-            </select>
-            @error('decision')<span class="field-error">{{ $message }}</span>@enderror
-            <label for="reason">Alasan</label>
-            <textarea id="reason" name="reason" rows="4" maxlength="2000" aria-describedby="reason-hint" @error('reason') aria-invalid="true" @enderror>{{ old('reason') }}</textarea>
-            <span class="muted" id="reason-hint">Wajib untuk Perlu revisi dan Ditolak.</span>
-            @error('reason')<span class="field-error">{{ $message }}</span>@enderror
-            <button class="primary" type="submit">Simpan keputusan</button>
-        </form>
-        @endcan
-        <h3>Riwayat keputusan</h3>
-        @forelse($history as $review)
-            <article class="history">
-                <span class="badge {{ $review->decision }}">{{ App\Models\QcReview::LABELS[$review->decision] }}</span>
-                <p class="muted">{{ $review->reviewer->email }} · {{ $review->created_at->setTimezone('Asia/Makassar')->format('d/m/Y H:i') }} WITA</p>
-                @if($review->reason)<p>{{ $review->reason }}</p>@endif
-            </article>
-        @empty
-            <p class="muted">Belum ada keputusan untuk revisi ini.</p>
-        @endforelse
-        {{ $history->links('admin.partials.pagination') }}
-    </section>
-    <section class="panel padded">
-        <h2>Metadata</h2>
-        @if($documents['metadata'] !== null)
-            <dl class="metadata">
-            @foreach(['category' => 'Kategori', 'workplace_type' => 'Jenis tempat kerja', 'country' => 'Negara', 'recorder_role' => 'Peran perekam', 'device' => 'Perangkat', 'duration' => 'Durasi (detik)', 'resolution' => 'Resolusi', 'fps' => 'FPS'] as $field => $label)
-                <div><dt>{{ $label }}</dt><dd>{{ is_scalar($documents['metadata'][$field] ?? null) ? $documents['metadata'][$field] : '—' }}</dd></div>
-            @endforeach
-            </dl>
-        @else
-            <p class="notice failure">Metadata arsip tidak tersedia.</p>
-        @endif
-        @can('download', $clip)
-            @if($documents['metadata'] !== null)<a href="{{ $artifactUrl('metadata') }}">Unduh metadata JSON</a>@endif
-            @if($hasManifest)<a class="inline-link" href="{{ $artifactUrl('manifest') }}">Unduh manifest</a>@endif
-        @endcan
-    </section>
-    <section class="panel padded">
-        <h2>IMU dan persetujuan</h2>
-        <p>Validasi CSV di server @include('admin.partials.imu', ['imuStatus' => $hasImu ? $revision->imu_status : 'unchecked'])</p>
-        @if($hasImu && $revision->imu_status === 'valid')<p class="muted">CSV berisi sampel ACCEL dan GYRO dengan timestamp berurutan per kanal.</p>@endif
-        @can('download', $clip)
-            @if($hasImu)<a href="{{ $artifactUrl('imu') }}">Unduh CSV IMU</a>@else<p class="muted">Berkas CSV IMU tidak tersedia.</p>@endif
-        @endcan
-        <h3>Dokumen persetujuan</h3>
-        @if(count($consents))
-            <p>{{ count($consents) }} dokumen tersedia.</p>
-            @can('download', $clip)
-                <ul>
-                @foreach($consents as $name)<li><a href="{{ $artifactUrl($name) }}">Unduh persetujuan {{ $loop->iteration }} ({{ strtoupper(pathinfo($name, PATHINFO_EXTENSION)) }})</a></li>@endforeach
-                </ul>
-            @endcan
-        @else
-            <p class="muted">Belum ada dokumen pada revisi ini.</p>
-        @endif
-        @foreach(['inspection' => 'Inspeksi yang dilaporkan APK', 'review' => 'Peninjauan yang dilaporkan APK'] as $name => $label)
-            <details>
-                <summary>{{ $label }}</summary>
-                @if($documents[$name] !== null)
-                    <pre>{{ json_encode((object) $documents[$name], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) }}</pre>
-                    @can('download', $clip)<a href="{{ $artifactUrl($name) }}">Unduh JSON</a>@endcan
-                @else
-                    <p class="muted">Berkas laporan APK tidak tersedia.</p>
-                @endif
-            </details>
-        @endforeach
-    </section>
 </div>
 @endsection
