@@ -350,19 +350,59 @@ class _RecordTabState extends State<RecordTab> {
         : 'Putar perangkat ke landscape';
   }
 
+  Widget _buildLensToggle() {
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: const Color(0xCC0F172A),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: Colors.white24),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _LensChip(
+            label: wideLabel,
+            selected: isWide,
+            enabled: !busy && !(recording && wideMode == 'physical'),
+            onTap: () => _switchLens(true),
+          ),
+          const SizedBox(width: 4),
+          _LensChip(
+            label: '1x',
+            selected: !isWide,
+            enabled: !busy && !(recording && wideMode == 'physical'),
+            onTap: () => _switchLens(false),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBackButton(BuildContext context) {
+    if (recording || busy) return const SizedBox(width: 44, height: 44);
+    return Material(
+      color: const Color(0x990F172A),
+      shape: const CircleBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: IconButton(
+        tooltip: 'Kembali',
+        icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+        onPressed: () => Navigator.maybePop(context),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     const type = 'kamerakita/preview';
+    final isLandscapeUi =
+        MediaQuery.orientationOf(context) == Orientation.landscape || landscape;
+
     return PopScope(
       canPop: !recording && !busy,
       child: Scaffold(
         backgroundColor: Colors.black,
-        appBar: AppBar(
-          backgroundColor: Colors.black,
-          foregroundColor: Colors.white,
-          title: const Text('Preview kamera'),
-          automaticallyImplyLeading: !recording && !busy,
-        ),
         body: ColoredBox(
           color: Colors.black,
           child: Stack(
@@ -392,119 +432,194 @@ class _RecordTabState extends State<RecordTab> {
                         ..create(),
                 ),
               SafeArea(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Container(
-                      margin: const EdgeInsets.symmetric(horizontal: 12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xE60F172A),
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 8,
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
+                child: isLandscapeUi
+                    ? Stack(
                         children: [
-                          Text(
-                            status,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          Text(
-                            recording
-                                ? "IMU · Aksel ${imu['accel_samples'] ?? 0} · Giro ${imu['gyro_samples'] ?? 0}"
-                                : imu.isEmpty
-                                ? 'Memeriksa IMU…'
-                                : sensorsReady
-                                ? 'IMU tersedia · Akselerometer dan giroskop'
-                                : 'IMU tidak lengkap · Rekam dinonaktifkan',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: sensorsReady
-                                  ? Colors.tealAccent
-                                  : Colors.amberAccent,
-                            ),
-                          ),
-                          if (recording &&
-                              (imu['accel_live'] != true ||
-                                  imu['gyro_live'] != true))
-                            const Text(
-                              'Menunggu sampel IMU terbaru',
-                              style: TextStyle(color: Colors.amberAccent),
-                            ),
-                          if (!busy && !recording && ready && landscape)
-                            const Text(
-                              'Pasang headmount dan pastikan kedua tangan terlihat.',
-                              style: TextStyle(color: Colors.white70),
-                            ),
-                        ],
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: cameraError != null
-                          ? ElevatedButton(
-                              onPressed: startPreview,
-                              child: const Text('Coba lagi'),
-                            )
-                          : Column(
-                              mainAxisSize: MainAxisSize.min,
+                          Positioned(
+                            top: 8,
+                            left: 12,
+                            right: 148,
+                            child: Row(
                               children: [
-                                if (ready && hasWide) ...[
-                                  Container(
-                                    padding: const EdgeInsets.all(4),
+                                _buildBackButton(context),
+                                const SizedBox(width: 10),
+                                Flexible(
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 7,
+                                    ),
                                     decoration: BoxDecoration(
-                                      color: const Color(0xCC0F172A),
+                                      color: const Color(0xB30F172A),
                                       borderRadius: BorderRadius.circular(999),
                                       border: Border.all(
-                                        color: Colors.white24,
+                                        color: Colors.white12,
                                       ),
                                     ),
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        _LensChip(
-                                          label: wideLabel,
-                                          selected: isWide,
-                                          enabled:
-                                              !busy &&
-                                              !(recording &&
-                                                  wideMode == 'physical'),
-                                          onTap: () => _switchLens(true),
+                                        Icon(
+                                          recording
+                                              ? Icons.fiber_manual_record
+                                              : sensorsReady
+                                                  ? Icons.sensors
+                                                  : Icons.info_outline,
+                                          size: 14,
+                                          color: recording
+                                              ? Colors.redAccent
+                                              : sensorsReady
+                                                  ? Colors.tealAccent
+                                                  : Colors.amberAccent,
                                         ),
-                                        const SizedBox(width: 4),
-                                        _LensChip(
-                                          label: '1x',
-                                          selected: !isWide,
-                                          enabled:
-                                              !busy &&
-                                              !(recording &&
-                                                  wideMode == 'physical'),
-                                          onTap: () => _switchLens(false),
+                                        const SizedBox(width: 6),
+                                        Flexible(
+                                          child: Text(
+                                            recording
+                                                ? "$status · Aksel ${imu['accel_samples'] ?? 0} · Giro ${imu['gyro_samples'] ?? 0}"
+                                                : "$status · ${sensorsReady ? 'IMU siap' : 'Cek IMU'}",
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
                                         ),
                                       ],
                                     ),
                                   ),
-                                  const SizedBox(height: 10),
-                                ],
-                                RecordingButton(
-                                  ready: ready && sensorsReady,
-                                  busy: busy,
-                                  recording: recording,
-                                  landscape: landscape,
-                                  onPressed: toggleRecording,
                                 ),
                               ],
                             ),
-                    ),
-                  ],
-                ),
+                          ),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: Padding(
+                              padding: const EdgeInsets.only(right: 14),
+                              child: cameraError != null
+                                  ? ElevatedButton(
+                                      onPressed: startPreview,
+                                      child: const Text('Coba lagi'),
+                                    )
+                                  : Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (ready && hasWide) ...[
+                                          _buildLensToggle(),
+                                          const SizedBox(height: 14),
+                                        ],
+                                        RecordingButton(
+                                          ready: ready && sensorsReady,
+                                          busy: busy,
+                                          recording: recording,
+                                          landscape: landscape,
+                                          onPressed: toggleRecording,
+                                        ),
+                                      ],
+                                    ),
+                            ),
+                          ),
+                        ],
+                      )
+                    : Column(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  12,
+                                  6,
+                                  12,
+                                  8,
+                                ),
+                                child: Row(
+                                  children: [
+                                    _buildBackButton(context),
+                                    const SizedBox(width: 10),
+                                    const Text(
+                                      'Preview kamera',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Container(
+                                margin: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xCC0F172A),
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 8,
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      status,
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                    Text(
+                                      recording
+                                          ? "IMU · Aksel ${imu['accel_samples'] ?? 0} · Giro ${imu['gyro_samples'] ?? 0}"
+                                          : imu.isEmpty
+                                              ? 'Memeriksa IMU…'
+                                              : sensorsReady
+                                                  ? 'IMU tersedia · Akselerometer dan giroskop'
+                                                  : 'IMU tidak lengkap · Rekam dinonaktifkan',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: sensorsReady
+                                            ? Colors.tealAccent
+                                            : Colors.amberAccent,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: cameraError != null
+                                ? ElevatedButton(
+                                    onPressed: startPreview,
+                                    child: const Text('Coba lagi'),
+                                  )
+                                : Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (ready && hasWide) ...[
+                                        _buildLensToggle(),
+                                        const SizedBox(height: 10),
+                                      ],
+                                      RecordingButton(
+                                        ready: ready && sensorsReady,
+                                        busy: busy,
+                                        recording: recording,
+                                        landscape: landscape,
+                                        onPressed: toggleRecording,
+                                      ),
+                                    ],
+                                  ),
+                          ),
+                        ],
+                      ),
               ),
             ],
           ),

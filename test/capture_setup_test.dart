@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kamerakita_mobile/capture_setup.dart';
 import 'package:kamerakita_mobile/contributor_profile.dart';
+import 'package:kamerakita_mobile/recording.dart';
 
 void main() {
   testWidgets(
@@ -86,8 +87,8 @@ void main() {
       await tester.ensureVisible(find.text('Buka kamera'));
       await tester.tap(find.text('Buka kamera'));
       await tester.pumpAndSettle();
-      expect(find.text('Preview kamera'), findsOneWidget);
-      Navigator.of(tester.element(find.text('Preview kamera')))
+      expect(find.byType(RecordTab), findsOneWidget);
+      Navigator.of(tester.element(find.byType(RecordTab)))
           .pop({'id': 'test-clip', 'directory': dir.path});
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
