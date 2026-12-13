@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import 'clip_review.dart';
 import 'capture_theme.dart';
+import 'upload_queue.dart';
 
 class RecordTab extends StatefulWidget {
   const RecordTab({super.key, required this.task});
@@ -22,12 +23,36 @@ const _camera = MethodChannel('kamerakita.ai/camera_sensor');
 final historyRevision = ValueNotifier<int>(0);
 
 class RecordingHistory extends StatelessWidget {
-  const RecordingHistory({super.key});
+  const RecordingHistory({super.key, this.highlightId});
+
+  final String? highlightId;
+
+  static String _formatDuration(int? ms) {
+    if (ms == null || ms <= 0) return '';
+    final totalSec = ms ~/ 1000;
+    final mins = totalSec ~/ 60;
+    final secs = totalSec % 60;
+    return '$mins:${secs.toString().padLeft(2, '0')}';
+  }
+
+  Future<void> _uploadClip(BuildContext context, Map clip) async {
+    final id = clip['id'] as String?;
+    final dir = clip['directory'] as String?;
+    if (id == null || dir == null) return;
+    final client = await ArchiveSession.connect(context);
+    if (client == null) return;
+    final ok = await UploadQueueManager.instance.uploadClip(
+      clipId: id,
+      directory: dir,
+      client: client,
+    );
+    if (ok) historyRevision.value++;
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const KameraKitaBrandTitle(section: 'Riwayat')),
+      appBar: AppBar(title: const KameraKitaBrandTitle(section: 'Rekaman Saya')),
       body: ValueListenableBuilder<int>(
         valueListenable: historyRevision,
         builder: (context, revision, _) => FutureBuilder<List<dynamic>?>(
@@ -40,6 +65,8 @@ class RecordingHistory extends StatelessWidget {
                         .millisecondsSinceEpoch,
                     'directory': '/preview/1',
                     'task': 'Woodworking',
+                    'duration_ms': 360000,
+                    'uploaded': false,
                   },
                   {
                     'id': 'preview-clip-2',
@@ -48,6 +75,8 @@ class RecordingHistory extends StatelessWidget {
                         .millisecondsSinceEpoch,
                     'directory': '/preview/2',
                     'task': 'Soldering and microsoldering',
+                    'duration_ms': 480000,
+                    'uploaded': true,
                   },
                 ])
               : _camera.invokeListMethod<dynamic>('history'),
@@ -79,7 +108,7 @@ class RecordingHistory extends StatelessWidget {
                       ),
                       SizedBox(height: 6),
                       Text(
-                        'Mulai dari tab Tugas untuk menyiapkan rekaman.',
+                        'Mulai dari tab Beranda untuk menyiapkan rekaman.',
                         textAlign: TextAlign.center,
                       ),
                     ],
@@ -87,58 +116,275 @@ class RecordingHistory extends StatelessWidget {
                 ),
               );
             }
-            return ListView.builder(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 112),
-              itemCount: clips.length,
-              itemBuilder: (context, index) {
-                final clip = clips[index] as Map;
-                final date = DateTime.fromMillisecondsSinceEpoch(
-                  clip['time'] as int,
-                );
-                return Card(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  child: ListTile(
-                    leading: const CircleAvatar(
-                      backgroundColor: brandSky,
-                      foregroundColor: brandBlue,
-                      child: Icon(Icons.play_arrow_rounded),
-                    ),
-                    title: Text(clip['task'] as String? ?? 'Rekaman'),
-                    subtitle: Text(
-                      '${MaterialLocalizations.of(context).formatShortDate(date)} · ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(date))}',
-                    ),
-                    trailing: IconButton(
-                      tooltip: 'Metadata dan pemeriksaan',
-                      icon: const Icon(Icons.fact_check_outlined),
-                      onPressed: () async {
-                        await Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => ClipReview(
-                              id: clip['id'],
-                              directory: clip['directory'],
-                            ),
-                          ),
-                        );
-                        historyRevision.value++;
-                      },
-                    ),
-                    onTap: () async {
-                      try {
-                        await _camera.invokeMethod('play', {'id': clip['id']});
-                      } on PlatformException catch (e) {
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                e.message ?? 'Gagal memutar rekaman',
+            return ValueListenableBuilder<Map<String, ClipUploadState>>(
+              valueListenable: UploadQueueManager.instance.statesNotifier,
+              builder: (context, uploadStates, _) {
+                return ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 112),
+                  itemCount: clips.length,
+                  itemBuilder: (context, index) {
+                    final clip = clips[index] as Map;
+                    final id = clip['id'] as String? ?? '';
+                    final date = DateTime.fromMillisecondsSinceEpoch(
+                      clip['time'] as int,
+                    );
+                    final durationStr = _formatDuration(
+                      (clip['duration_ms'] as num?)?.toInt(),
+                    );
+                    final up = uploadStates[id] ?? const ClipUploadState();
+                    final isUploaded =
+                        clip['uploaded'] == true ||
+                        up.phase == ClipUploadPhase.uploaded;
+                    final isNew = highlightId != null && highlightId == id;
+
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(18),
+                        side: BorderSide(
+                          color: isNew
+                              ? brandBlue.withValues(alpha: 0.65)
+                              : brandLine.withValues(alpha: 0.8),
+                          width: isNew ? 1.5 : 1,
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          ListTile(
+                            leading: CircleAvatar(
+                              backgroundColor: isUploaded
+                                  ? const Color(0xFFDCFCE7)
+                                  : brandSky,
+                              foregroundColor: isUploaded
+                                  ? const Color(0xFF15803D)
+                                  : brandBlue,
+                              child: Icon(
+                                isUploaded
+                                    ? Icons.cloud_done_rounded
+                                    : Icons.play_arrow_rounded,
                               ),
                             ),
-                          );
-                        }
-                      }
-                    },
-                  ),
+                            title: Text(
+                              clip['task'] as String? ?? 'Rekaman',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            subtitle: Text(
+                              [
+                                '${MaterialLocalizations.of(context).formatShortDate(date)} · ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(date))}',
+                                if (durationStr.isNotEmpty) durationStr,
+                              ].join(' · '),
+                            ),
+                            trailing: IconButton(
+                              tooltip: 'Detail dan QC',
+                              icon: const Icon(Icons.fact_check_outlined),
+                              onPressed: () async {
+                                await Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => ClipReview(
+                                      id: id,
+                                      directory: clip['directory'],
+                                    ),
+                                  ),
+                                );
+                                historyRevision.value++;
+                              },
+                            ),
+                            onTap: () async {
+                              try {
+                                await _camera.invokeMethod('play', {'id': id});
+                              } on PlatformException catch (e) {
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        e.message ?? 'Gagal memutar rekaman',
+                                      ),
+                                    ),
+                                  );
+                                }
+                              }
+                            },
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (up.isBusy) ...[
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(999),
+                                    child: LinearProgressIndicator(
+                                      value: up.progress,
+                                      minHeight: 7,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    up.statusText ?? 'Mengunggah…',
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: brandBlue,
+                                    ),
+                                  ),
+                                ] else if (up.phase ==
+                                    ClipUploadPhase.failed) ...[
+                                  Container(
+                                    padding: const EdgeInsets.all(10),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFFEF2F2),
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(
+                                        color: const Color(0xFFFECACA),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        const Icon(
+                                          Icons.error_outline_rounded,
+                                          size: 18,
+                                          color: Color(0xFFB91C1C),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            up.errorMessage ??
+                                                'Gagal mengunggah rekaman.',
+                                            style: const TextStyle(
+                                              fontSize: 12.5,
+                                              color: Color(0xFFB91C1C),
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.end,
+                                    children: [
+                                      TextButton(
+                                        onPressed: () async {
+                                          await Navigator.push(
+                                            context,
+                                            MaterialPageRoute(
+                                              builder: (_) => ClipReview(
+                                                id: id,
+                                                directory: clip['directory'],
+                                              ),
+                                            ),
+                                          );
+                                          historyRevision.value++;
+                                        },
+                                        child: const Text('Detail & QC'),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      FilledButton.icon(
+                                        onPressed: () =>
+                                            _uploadClip(context, clip),
+                                        icon: const Icon(
+                                          Icons.refresh_rounded,
+                                          size: 18,
+                                        ),
+                                        label: const Text('Coba Lagi'),
+                                      ),
+                                    ],
+                                  ),
+                                ] else if (isUploaded) ...[
+                                  Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.verified_rounded,
+                                        size: 16,
+                                        color: Color(0xFF15803D),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      const Expanded(
+                                        child: Text(
+                                          'Tersimpan di server · Menunggu review',
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: Color(0xFF15803D),
+                                          ),
+                                        ),
+                                      ),
+                                      TextButton(
+                                        onPressed: () async {
+                                          await Navigator.push(
+                                            context,
+                                            MaterialPageRoute(
+                                              builder: (_) => ClipReview(
+                                                id: id,
+                                                directory: clip['directory'],
+                                              ),
+                                            ),
+                                          );
+                                          historyRevision.value++;
+                                        },
+                                        child: const Text('Detail'),
+                                      ),
+                                    ],
+                                  ),
+                                ] else ...[
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          isNew
+                                              ? 'Rekaman tersimpan · Siap diunggah'
+                                              : 'Belum diunggah ke server',
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: isNew
+                                                ? brandBlue
+                                                : brandMuted,
+                                          ),
+                                        ),
+                                      ),
+                                      TextButton(
+                                        onPressed: () async {
+                                          await Navigator.push(
+                                            context,
+                                            MaterialPageRoute(
+                                              builder: (_) => ClipReview(
+                                                id: id,
+                                                directory: clip['directory'],
+                                              ),
+                                            ),
+                                          );
+                                          historyRevision.value++;
+                                        },
+                                        child: const Text('Detail & QC'),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      FilledButton.icon(
+                                        onPressed: () =>
+                                            _uploadClip(context, clip),
+                                        icon: const Icon(
+                                          Icons.cloud_upload_rounded,
+                                          size: 18,
+                                        ),
+                                        label: const Text('Unggah'),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
                 );
               },
             );

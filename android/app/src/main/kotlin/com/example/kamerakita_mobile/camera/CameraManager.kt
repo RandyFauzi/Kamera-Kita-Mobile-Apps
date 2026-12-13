@@ -168,6 +168,7 @@ class CameraManager(
                 }
 
                 val recorder = Recorder.Builder()
+                    .setTargetVideoEncodingBitRate(8_000_000)
                     .setQualitySelector(
                         QualitySelector.from(
                             Quality.FHD,

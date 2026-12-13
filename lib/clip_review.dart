@@ -9,9 +9,11 @@ import 'package:flutter/services.dart';
 
 import 'api_client.dart';
 import 'auth_screen.dart';
+import 'capture_theme.dart';
 import 'recording.dart';
 import 'task_metadata.dart';
 import 'narration.dart';
+import 'upload_queue.dart';
 
 const clipChannel = MethodChannel('kamerakita.ai/camera_sensor');
 const reviewItems = {
@@ -101,31 +103,43 @@ class _ClipReviewState extends State<ClipReview> {
   }
 
   Future<void> load() async {
-    final plainImu = file('imu.csv');
-    if (await plainImu.exists()) {
-      imuCounts = await inspectImu(plainImu)
-          .catchError((Object _) => <String, int>{});
-    } else {
-      imuCounts = (await clipChannel
+    Future<Map<String, int>> loadImu() async {
+      final plainImu = file('imu.csv');
+      if (await plainImu.exists()) {
+        return inspectImu(plainImu).catchError((Object _) => <String, int>{});
+      }
+      return (await clipChannel
               .invokeMapMethod<String, int>('inspectImu', {'id': widget.id})
               .catchError((Object _) => null)) ??
           <String, int>{};
     }
-    metadata = await read('metadata.json');
-    review = await read('review.json');
-    final saved = await read('narrations.json');
+
+    Future<void> loadSpecs() async {
+      try {
+        specs = Map<String, dynamic>.from(
+          (await clipChannel.invokeMapMethod<String, dynamic>('inspect', {
+            'id': widget.id,
+          }))!,
+        );
+      } catch (e) {
+        inspectionError = e.toString();
+      }
+    }
+
+    final results = await Future.wait<dynamic>([
+      loadImu(),
+      read('metadata.json'),
+      read('review.json'),
+      read('narrations.json'),
+      listConsent(),
+      loadSpecs(),
+    ]);
+    imuCounts = results[0] as Map<String, int>;
+    metadata = results[1] as Map<String, dynamic>;
+    review = results[2] as Map<String, dynamic>;
+    final saved = results[3] as Map<String, dynamic>;
     narrations = Map<String, dynamic>.from(saved['versions'] ?? {});
     version = saved['active'];
-    await listConsent();
-    try {
-      specs = Map<String, dynamic>.from(
-        (await clipChannel.invokeMapMethod<String, dynamic>('inspect', {
-          'id': widget.id,
-        }))!,
-      );
-    } catch (e) {
-      inspectionError = e.toString();
-    }
   }
 
   Future<void> listConsent() async {
@@ -233,76 +247,20 @@ class _ClipReviewState extends State<ClipReview> {
   Future<void> send() async {
     final client = await ArchiveSession.connect(context);
     if (client == null) return;
-    final specs = outputSpecs;
-    final prepared = await clipChannel
-        .invokeMapMethod<String, dynamic>('prepareUploadFiles', {
-          'id': widget.id,
-        })
-        .catchError((Object _) => null);
-    final videoPath =
-        prepared?['video_path'] as String? ?? file('video.mp4').path;
-    final imuPath = prepared?['imu_path'] as String?;
-    final imuFile = imuPath != null ? File(imuPath) : file('imu.csv');
-    final fields = <String, dynamic>{
-      'clip_id': widget.id,
-      'metadata': jsonEncode({
-        for (final key in [
-          'task_name',
-          'category',
-          'country',
-          'workplace_type',
-          'device',
-          'recorder_role',
-        ])
-          key: metadata[key],
-        'narrated': version != null,
-        'resolution': '${specs['width']}x${specs['height']}',
-        'fps': specs['fps'],
-        'duration': (specs['duration_ms'] as num) / 1000,
-      }),
-      'inspection': jsonEncode({...specs, 'checks': technicalChecks(specs)}),
-      'review': jsonEncode({
-        ...review,
-        if (version != null)
-          'narration': {
-            'review': voiceReview,
-            'checks': narrationChecks(voiceReview, specs['duration_ms'] ?? 0),
-          },
-        'local_result': status,
-        'country_code': metadata['country_code'],
-        'region': metadata['region'],
-      }),
-      if (version != null)
-        'narration_video': await MultipartFile.fromFile(
-          file('narration/$version.mp4').path,
-          contentType: DioMediaType('video', 'mp4'),
-        ),
-      'video': await MultipartFile.fromFile(
-        videoPath,
-        contentType: DioMediaType('video', 'mp4'),
-      ),
-      if (await imuFile.exists())
-        'sensor': await MultipartFile.fromFile(imuFile.path),
-      if (await file('manifest.json').exists())
-        'manifest': await MultipartFile.fromFile(file('manifest.json').path),
-      if (review['other_people'] == true)
-        'consent[]': [
-          for (final f in consent) await MultipartFile.fromFile(f.path),
-        ],
-    };
-    try {
-      final response = await client.post(
-        version == null
-            ? '/mobile/skilled-trade/clips'
-            : '/mobile/skilled-trade/clips/narrated',
-        data: FormData.fromMap(fields),
-      );
-      if (response.data is! Map ||
-          response.data['clip_id'] != widget.id ||
-          (version != null && response.data['narration_sha256'] == null)) {
-        throw StateError('Respons arsip tidak sesuai');
-      }
-      await update('uploaded', true);
+    final ok = await UploadQueueManager.instance.uploadClip(
+      clipId: widget.id,
+      directory: widget.directory,
+      client: client,
+      metadata: metadata,
+      review: review,
+      specs: outputSpecs.cast<String, dynamic>(),
+      narrationVersion: version,
+      voiceReview: voiceReview.cast<String, dynamic>(),
+      consentFiles: consent,
+      localResult: status,
+    );
+    if (ok) {
+      review = {...review, 'uploaded': true};
       historyRevision.value++;
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -311,269 +269,692 @@ class _ClipReviewState extends State<ClipReview> {
           ),
         );
       }
-    } on DioException catch (e) {
-      if (e.response?.statusCode == 401) ApiClient.instance.clearSession();
-      rethrow;
-    } finally {
-      await clipChannel
-          .invokeMethod<void>('cleanupUploadFiles', {'id': widget.id})
-          .catchError((Object _) {});
+    } else if (mounted) {
+      final err = UploadQueueManager.instance.stateFor(widget.id).errorMessage;
+      if (err != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(err)),
+        );
+      }
     }
   }
 
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Text(widget.justRecorded ? 'Hasil rekaman' : 'Detail rekaman'),
-      bottom: uploading
-          ? const PreferredSize(
-              preferredSize: Size.fromHeight(3),
-              child: LinearProgressIndicator(),
-            )
-          : null,
+  Widget _sectionCard({required Widget child}) => Container(
+    margin: const EdgeInsets.only(bottom: 14),
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: brandLine.withValues(alpha: 0.85)),
+      boxShadow: [
+        BoxShadow(
+          color: brandInk.withValues(alpha: 0.04),
+          blurRadius: 14,
+          offset: const Offset(0, 4),
+        ),
+      ],
     ),
-    body: FutureBuilder(
-      future: loaded,
-      builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          return Center(child: Text('Gagal membaca klip: ${snapshot.error}'));
-        }
-        if (snapshot.connectionState != ConnectionState.done) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        return AbsorbPointer(
-          absorbing: uploading,
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              if (widget.justRecorded)
-                const ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.check_circle_outline),
-                  title: Text('Rekaman tersimpan di perangkat'),
-                  subtitle: Text(
-                    'Putar klip dan tinjau QC sebelum mengarsipkan.',
-                  ),
-                ),
-              Text(
-                metadata['task_name'] ?? 'Rekaman lama',
-                style: Theme.of(context).textTheme.headlineSmall,
-              ),
-              Card(
-                child: ListTile(
-                  leading: const Icon(Icons.sensors),
-                  title: const Text('IMU rekaman asli'),
-                  subtitle: Text(
-                    'Akselerometer: ${imuCounts['ACCEL'] ?? 0} sampel · Giroskop: ${imuCounts['GYRO'] ?? 0} sampel',
-                  ),
-                ),
-              ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(
-                  status == 'Lolos pemeriksaan lokal'
-                      ? Icons.verified_outlined
-                      : Icons.fact_check_outlined,
-                ),
-                title: const Text('Status QC'),
-                subtitle: Text(status),
-              ),
-              FilledButton.icon(
-                onPressed: () => perform(
-                  () =>
-                      clipChannel.invokeMethod<void>('play', {'id': widget.id}),
-                ),
-                icon: const Icon(Icons.play_arrow),
-                label: const Text('Putar video asli'),
-              ),
-              for (final row in [
-                ('Kategori', 'category'),
-                ('Negara', 'country'),
-                ('Wilayah', 'region'),
-                ('Tempat kerja', 'workplace_type'),
-                ('Peran', 'recorder_role'),
-                ('Perangkat', 'device'),
-              ])
-                if (metadata[row.$2] != null && metadata[row.$2] != '')
-                  Text('${row.$1}: ${metadata[row.$2]}'),
-              OutlinedButton.icon(
-                onPressed: () => perform(importNarration),
-                icon: const Icon(Icons.video_file_outlined),
-                label: const Text('Impor MP4 bernarasi'),
-              ),
-              if (narrations.isNotEmpty) ...[
-                DropdownButtonFormField<String>(
-                  initialValue: version ?? 'original',
-                  key: ValueKey(version),
-                  decoration: const InputDecoration(
-                    labelText: 'Versi untuk diperiksa dan diarsipkan',
-                  ),
-                  items: [
-                    const DropdownMenuItem(
-                      value: 'original',
-                      child: Text('Video asli'),
-                    ),
-                    for (final item in narrations.entries)
-                      DropdownMenuItem(
-                        value: item.key,
-                        child: Text('Narasi ${item.value['date']}'),
-                      ),
-                  ],
-                  onChanged: (v) => perform(
-                    () => selectVersion(v == 'original' ? null : v, narrations),
-                  ),
-                ),
-                if (version != null) ...[
-                  FilledButton.icon(
-                    onPressed: () => perform(
-                      () => clipChannel.invokeMethod<void>('play', {
-                        'id': widget.id,
-                        'version': version,
-                      }),
-                    ),
-                    icon: const Icon(Icons.play_arrow),
-                    label: const Text('Putar video bernarasi'),
-                  ),
-                  Text(
-                    'Trek audio: ${outputSpecs['audio_tracks']} · Durasi asli: ${((specs['duration_ms'] ?? 0) / 1000).toStringAsFixed(2)} detik',
-                  ),
-                  OutlinedButton(
-                    onPressed: () => perform(reviewNarration),
-                    child: const Text('Periksa narasi'),
-                  ),
-                  if (voiceReview['words'] != null &&
-                      (outputSpecs['duration_ms'] ?? 0) > 0)
-                    Text(
-                      '${(voiceReview['words'] * 60000 / outputSpecs['duration_ms']).toStringAsFixed(1)} kata/menit',
-                    ),
-                  for (final e in narrationChecks(
-                    voiceReview,
-                    outputSpecs['duration_ms'] ?? 0,
-                  ).entries)
-                    Text(
-                      '${e.value == null
-                          ? "Belum diperiksa"
-                          : e.value == true
-                          ? "Lulus"
-                          : "Perlu perbaikan"} · ${e.key}',
-                    ),
-                ],
-              ],
-              TextButton(
-                onPressed: () => perform(() async {
-                  final edited = await Navigator.push<Map<String, dynamic>>(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => TaskForm(initial: metadata),
-                    ),
-                  );
-                  if (edited != null) {
-                    edited['device'] ??= await clipChannel.invokeMethod<String>(
-                      'device',
-                    );
-                    await save('metadata.json', edited);
-                    metadata = edited;
-                  }
-                }),
-                child: const Text('Ubah metadata'),
-              ),
-              const Divider(),
-              Text(
-                version == null
-                    ? 'Spesifikasi MP4 asli'
-                    : 'Spesifikasi MP4 bernarasi',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              if (inspectionError != null)
-                Text('Tidak dapat membaca video: $inspectionError')
-              else ...[
-                Text(
-                  'Kontainer: ${outputSpecs['container'] ?? "tidak diketahui"}',
-                ),
-                Text(
-                  '${outputSpecs['width']} × ${outputSpecs['height']} · ${outputSpecs['codec']} · rotasi ${outputSpecs['rotation']}°',
-                ),
-                Text(
-                  '${((outputSpecs['duration_ms'] ?? 0) / 1000).toStringAsFixed(2)} detik · ${outputSpecs['fps']?.toStringAsFixed(3) ?? "?"} FPS · ${outputSpecs['frames']} frame',
-                ),
-                for (final item in technicalChecks(outputSpecs).entries)
-                  ListTile(
-                    dense: true,
-                    leading: Icon(
-                      item.value ? Icons.check_circle : Icons.error_outline,
-                    ),
-                    title: Text(item.key),
-                    trailing: Text(item.value ? 'Lulus' : 'Periksa'),
-                  ),
-              ],
-              const Divider(),
-              Text(
-                'Review isi klip',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              for (final item in reviewItems.entries)
-                DropdownButtonFormField<String>(
-                  initialValue: review[item.key],
-                  decoration: InputDecoration(labelText: item.value),
-                  items: const [
-                    DropdownMenuItem(value: 'pass', child: Text('Sesuai')),
-                    DropdownMenuItem(
-                      value: 'fail',
-                      child: Text('Perlu perbaikan'),
-                    ),
-                  ],
-                  onChanged: (v) => perform(() => update(item.key, v)),
-                ),
-              DropdownButtonFormField<bool>(
-                initialValue: review['other_people'],
-                decoration: const InputDecoration(
-                  labelText: 'Orang lain terlihat?',
-                ),
-                items: const [
-                  DropdownMenuItem(value: false, child: Text('Tidak')),
-                  DropdownMenuItem(value: true, child: Text('Ya')),
-                ],
-                onChanged: (v) => perform(() => update('other_people', v)),
-              ),
-              if (review['other_people'] == true) ...[
-                TextButton.icon(
-                  icon: const Icon(Icons.attach_file),
-                  label: Text('Lampirkan consent (${consent.length} berkas)'),
-                  onPressed: () => perform(() async {
-                    if (await clipChannel.invokeMethod<bool>('consent', {
-                          'id': widget.id,
-                        }) ==
-                        true) {
-                      await listConsent();
-                      await update('consent_verified', false);
-                    }
-                  }),
-                ),
-                CheckboxListTile(
-                  value: review['consent_verified'] == true,
-                  title: const Text(
-                    'Formulir bertanda tangan saat sesi tersedia untuk setiap orang lain yang terlihat',
-                  ),
-                  onChanged: consent.isEmpty
-                      ? null
-                      : (v) => perform(() => update('consent_verified', v)),
-                ),
-              ],
-              const Divider(),
-              FilledButton(
-                onPressed:
-                    metadata.isEmpty || outputSpecs['duration_ms'] == null
-                    ? null
-                    : () => perform(send),
-                child: const Text('Simpan versi ke arsip server'),
-              ),
-              if (uploading) const LinearProgressIndicator(),
-            ],
-          ),
-        );
-      },
-    ),
+    child: child,
   );
+
+  Widget _choicePill({
+    required String label,
+    required bool selected,
+    required Color activeColor,
+    required VoidCallback onTap,
+  }) {
+    return Expanded(
+      child: Material(
+        color: selected ? activeColor.withValues(alpha: 0.12) : brandSurfaceSoft,
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: selected ? activeColor : brandLine,
+                width: selected ? 1.5 : 1,
+              ),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                color: selected ? activeColor : brandMuted,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final qcPass = status == 'Lolos pemeriksaan lokal';
+    return Scaffold(
+      backgroundColor: const Color(0xFFF8FAFC),
+      appBar: AppBar(
+        title: Text(widget.justRecorded ? 'Hasil rekaman' : 'Detail rekaman'),
+        bottom: uploading
+            ? PreferredSize(
+                preferredSize: const Size.fromHeight(3),
+                child: ValueListenableBuilder<Map<String, ClipUploadState>>(
+                  valueListenable: UploadQueueManager.instance.statesNotifier,
+                  builder: (_, states, _) => LinearProgressIndicator(
+                    value: states[widget.id]?.progress,
+                  ),
+                ),
+              )
+            : null,
+      ),
+      body: FutureBuilder(
+        future: loaded,
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text('Gagal membaca klip: ${snapshot.error}'),
+              ),
+            );
+          }
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CircularProgressIndicator(),
+                    SizedBox(height: 14),
+                    Text(
+                      'Memeriksa spesifikasi video & sensor…',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: brandMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
+          final canUpload =
+              metadata.isNotEmpty && outputSpecs['duration_ms'] != null;
+
+          return Column(
+            children: [
+              Expanded(
+                child: AbsorbPointer(
+                  absorbing: uploading,
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 720),
+                      child: ListView(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                        children: [
+                          // 1. Hero Task & QC Status Card
+                          _sectionCard(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        metadata['task_name'] ?? 'Rekaman lama',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .headlineSmall
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w800,
+                                              color: brandInk,
+                                            ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: qcPass
+                                            ? const Color(0xFFDCFCE7)
+                                            : const Color(0xFFFEF3C7),
+                                        borderRadius: BorderRadius.circular(999),
+                                      ),
+                                      child: Text(
+                                        status,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: qcPass
+                                              ? const Color(0xFF15803D)
+                                              : const Color(0xFFB45309),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 6,
+                                  children: [
+                                    for (final key in [
+                                      'category',
+                                      'country',
+                                      'workplace_type',
+                                      'recorder_role',
+                                      'device',
+                                    ])
+                                      if (metadata[key] != null &&
+                                          metadata[key] != '')
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 5,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: brandSurfaceSoft,
+                                            borderRadius:
+                                                BorderRadius.circular(999),
+                                            border: Border.all(color: brandLine),
+                                          ),
+                                          child: Text(
+                                            metadata[key].toString(),
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
+                                              color: brandInk,
+                                            ),
+                                          ),
+                                        ),
+                                  ],
+                                ),
+                                const SizedBox(height: 14),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: FilledButton.icon(
+                                        onPressed: () => perform(
+                                          () => clipChannel.invokeMethod<void>(
+                                            'play',
+                                            {'id': widget.id},
+                                          ),
+                                        ),
+                                        icon: const Icon(Icons.play_arrow_rounded),
+                                        label: const Text('Putar video asli'),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    OutlinedButton(
+                                      onPressed: () => perform(() async {
+                                        final edited = await Navigator.push<
+                                            Map<String, dynamic>>(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (_) =>
+                                                TaskForm(initial: metadata),
+                                          ),
+                                        );
+                                        if (edited != null) {
+                                          edited['device'] ??= await clipChannel
+                                              .invokeMethod<String>('device');
+                                          await save('metadata.json', edited);
+                                          metadata = edited;
+                                        }
+                                      }),
+                                      child: const Text('Ubah metadata'),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+
+                          // 2. IMU & Technical Specs Card
+                          _sectionCard(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Spesifikasi Teknis & IMU',
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w800,
+                                    color: brandInk,
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                Container(
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: brandSky,
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.sensors_rounded,
+                                        color: brandBlue,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Text(
+                                          'Akselerometer: ${imuCounts['ACCEL'] ?? 0} sampel · Giroskop: ${imuCounts['GYRO'] ?? 0} sampel',
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: brandInk,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                if (inspectionError != null)
+                                  Text(
+                                    'Tidak dapat membaca video: $inspectionError',
+                                    style: TextStyle(
+                                      color: Theme.of(context).colorScheme.error,
+                                    ),
+                                  )
+                                else ...[
+                                  Text(
+                                    '${outputSpecs['width']} × ${outputSpecs['height']} · ${((outputSpecs['duration_ms'] ?? 0) / 1000).toStringAsFixed(1)} detik · ${outputSpecs['fps']?.toStringAsFixed(2) ?? "?"} FPS · ${outputSpecs['frames']} frame',
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: brandMuted,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  for (final item
+                                      in technicalChecks(outputSpecs).entries)
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 8),
+                                      child: Row(
+                                        children: [
+                                          Icon(
+                                            item.value
+                                                ? Icons.check_circle_rounded
+                                                : Icons.error_outline_rounded,
+                                            size: 20,
+                                            color: item.value
+                                                ? const Color(0xFF15803D)
+                                                : const Color(0xFFD97706),
+                                          ),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: Text(
+                                              item.key,
+                                              style: const TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w500,
+                                                color: brandInk,
+                                              ),
+                                            ),
+                                          ),
+                                          Text(
+                                            item.value ? 'Lulus' : 'Periksa',
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w700,
+                                              color: item.value
+                                                  ? const Color(0xFF15803D)
+                                                  : const Color(0xFFD97706),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                ],
+                              ],
+                            ),
+                          ),
+
+                          // 3. Narration Card
+                          _sectionCard(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  children: [
+                                    const Expanded(
+                                      child: Text(
+                                        'Narasi (Opsional)',
+                                        style: TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w800,
+                                          color: brandInk,
+                                        ),
+                                      ),
+                                    ),
+                                    OutlinedButton.icon(
+                                      onPressed: () => perform(importNarration),
+                                      icon: const Icon(
+                                        Icons.video_file_outlined,
+                                        size: 18,
+                                      ),
+                                      label: const Text('Impor MP4 bernarasi'),
+                                    ),
+                                  ],
+                                ),
+                                if (narrations.isNotEmpty) ...[
+                                  const SizedBox(height: 12),
+                                  DropdownButtonFormField<String>(
+                                    initialValue: version ?? 'original',
+                                    key: ValueKey(version),
+                                    decoration: const InputDecoration(
+                                      labelText:
+                                          'Versi untuk diperiksa dan diarsipkan',
+                                    ),
+                                    items: [
+                                      const DropdownMenuItem(
+                                        value: 'original',
+                                        child: Text('Video asli'),
+                                      ),
+                                      for (final item in narrations.entries)
+                                        DropdownMenuItem(
+                                          value: item.key,
+                                          child: Text(
+                                            'Narasi ${item.value['date']}',
+                                          ),
+                                        ),
+                                    ],
+                                    onChanged: (v) => perform(
+                                      () => selectVersion(
+                                        v == 'original' ? null : v,
+                                        narrations,
+                                      ),
+                                    ),
+                                  ),
+                                  if (version != null) ...[
+                                    const SizedBox(height: 10),
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: FilledButton.icon(
+                                            onPressed: () => perform(
+                                              () => clipChannel
+                                                  .invokeMethod<void>('play', {
+                                                    'id': widget.id,
+                                                    'version': version,
+                                                  }),
+                                            ),
+                                            icon: const Icon(Icons.play_arrow),
+                                            label: const Text(
+                                              'Putar video bernarasi',
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        OutlinedButton(
+                                          onPressed: () =>
+                                              perform(reviewNarration),
+                                          child: const Text('Periksa narasi'),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      'Trek audio: ${outputSpecs['audio_tracks']} · Durasi asli: ${((specs['duration_ms'] ?? 0) / 1000).toStringAsFixed(2)} detik',
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        color: brandMuted,
+                                      ),
+                                    ),
+                                    if (voiceReview['words'] != null &&
+                                        (outputSpecs['duration_ms'] ?? 0) > 0)
+                                      Text(
+                                        '${(voiceReview['words'] * 60000 / outputSpecs['duration_ms']).toStringAsFixed(1)} kata/menit',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    for (final e in narrationChecks(
+                                      voiceReview,
+                                      outputSpecs['duration_ms'] ?? 0,
+                                    ).entries)
+                                      Text(
+                                        '${e.value == null
+                                            ? "Belum diperiksa"
+                                            : e.value == true
+                                                ? "Lulus"
+                                                : "Perlu perbaikan"} · ${e.key}',
+                                        style: const TextStyle(fontSize: 12.5),
+                                      ),
+                                  ],
+                                ],
+                              ],
+                            ),
+                          ),
+
+                          // 4. Review Isi Klip Card (Readable Choice Pills, No Truncation!)
+                          _sectionCard(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Review Isi Klip',
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w800,
+                                    color: brandInk,
+                                  ),
+                                ),
+                                const SizedBox(height: 14),
+                                for (final item in reviewItems.entries) ...[
+                                  Text(
+                                    item.value,
+                                    style: const TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                      color: brandInk,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Row(
+                                    children: [
+                                      _choicePill(
+                                        label: 'Sesuai',
+                                        selected: review[item.key] == 'pass',
+                                        activeColor: const Color(0xFF15803D),
+                                        onTap: () =>
+                                            perform(() => update(item.key, 'pass')),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      _choicePill(
+                                        label: 'Perlu perbaikan',
+                                        selected: review[item.key] == 'fail',
+                                        activeColor: const Color(0xFFB91C1C),
+                                        onTap: () =>
+                                            perform(() => update(item.key, 'fail')),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 14),
+                                ],
+                                const Text(
+                                  'Apakah ada orang lain terlihat di video?',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color: brandInk,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    _choicePill(
+                                      label: 'Tidak',
+                                      selected: review['other_people'] == false,
+                                      activeColor: brandBlue,
+                                      onTap: () => perform(
+                                        () => update('other_people', false),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    _choicePill(
+                                      label: 'Ya',
+                                      selected: review['other_people'] == true,
+                                      activeColor: const Color(0xFFD97706),
+                                      onTap: () => perform(
+                                        () => update('other_people', true),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if (review['other_people'] == true) ...[
+                                  const SizedBox(height: 12),
+                                  OutlinedButton.icon(
+                                    icon: const Icon(Icons.attach_file),
+                                    label: Text(
+                                      'Lampirkan consent (${consent.length} berkas)',
+                                    ),
+                                    onPressed: () => perform(() async {
+                                      if (await clipChannel.invokeMethod<bool>(
+                                            'consent',
+                                            {'id': widget.id},
+                                          ) ==
+                                          true) {
+                                        await listConsent();
+                                        await update('consent_verified', false);
+                                      }
+                                    }),
+                                  ),
+                                  CheckboxListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    value: review['consent_verified'] == true,
+                                    title: const Text(
+                                      'Formulir bertanda tangan saat sesi tersedia untuk setiap orang lain yang terlihat',
+                                      style: TextStyle(fontSize: 13.5),
+                                    ),
+                                    onChanged: consent.isEmpty
+                                        ? null
+                                        : (v) => perform(
+                                            () => update('consent_verified', v),
+                                          ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+
+              // 5. Sticky SafeArea Bottom Action Bar (Never overlapped by Android nav bar!)
+              SafeArea(
+                top: false,
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    border: Border(
+                      top: BorderSide(color: brandLine.withValues(alpha: 0.9)),
+                    ),
+                  ),
+                  child: Center(
+                    heightFactor: 1,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 720),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          ValueListenableBuilder<Map<String, ClipUploadState>>(
+                            valueListenable:
+                                UploadQueueManager.instance.statesNotifier,
+                            builder: (_, states, _) {
+                              final up = states[widget.id];
+                              if (!uploading &&
+                                  up?.phase != ClipUploadPhase.failed) {
+                                return const SizedBox.shrink();
+                              }
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 10),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    if (uploading)
+                                      ClipRRect(
+                                        borderRadius:
+                                            BorderRadius.circular(999),
+                                        child: LinearProgressIndicator(
+                                          value: up?.progress,
+                                          minHeight: 6,
+                                        ),
+                                      ),
+                                    if (up?.statusText != null) ...[
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        up!.statusText!,
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: brandBlue,
+                                        ),
+                                      ),
+                                    ],
+                                    if (up?.phase == ClipUploadPhase.failed &&
+                                        up?.errorMessage != null) ...[
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        up!.errorMessage!,
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          color: Theme.of(
+                                            context,
+                                          ).colorScheme.error,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                          FilledButton.icon(
+                            onPressed: (!canUpload || uploading)
+                                ? null
+                                : () => perform(send),
+                            icon: const Icon(Icons.cloud_upload_rounded),
+                            label: Text(
+                              uploading
+                                  ? 'Mengunggah…'
+                                  : 'Simpan versi ke arsip server',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
 }
 
 class ArchiveSession {

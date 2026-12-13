@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
-import 'clip_review.dart';
 import 'capture_theme.dart';
 import 'clear_glass.dart';
 import 'contributor_profile.dart';
@@ -341,7 +341,8 @@ class _CaptureBriefState extends State<_CaptureBrief> {
 
   Future<Map<String, dynamic>?> readImu() => kIsWeb
       ? Future.value({'accelerometer': true, 'gyroscope': true})
-      : clipChannel.invokeMapMethod<String, dynamic>('imuStatus');
+      : const MethodChannel('kamerakita.ai/camera_sensor')
+            .invokeMapMethod<String, dynamic>('imuStatus');
 
   Future<void> openCamera() async {
     final result = await Navigator.push<Map<String, dynamic>>(
@@ -352,10 +353,8 @@ class _CaptureBriefState extends State<_CaptureBrief> {
     await Navigator.pushReplacement<void, void>(
       context,
       MaterialPageRoute(
-        builder: (_) => ClipReview(
-          id: result['id'] as String,
-          directory: result['directory'] as String,
-          justRecorded: true,
+        builder: (_) => RecordingHistory(
+          highlightId: result['id'] as String?,
         ),
       ),
     );

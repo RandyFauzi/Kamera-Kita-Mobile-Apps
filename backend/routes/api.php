@@ -9,6 +9,8 @@ use Illuminate\Support\Facades\Route;
 
 Route::prefix('mobile')->group(function (): void {
     Route::post('login', [MobileAuthController::class, 'login'])->middleware('throttle:5,1');
+    Route::post('auth/otp/send', [MobileAuthController::class, 'sendOtp'])->middleware('throttle:5,1');
+    Route::post('auth/otp/verify', [MobileAuthController::class, 'verifyOtp'])->middleware('throttle:10,1');
     Route::get('skilled-trade/tasks', [SkilledTradeTaskController::class, 'index'])->middleware('throttle:60,1');
     Route::middleware(['auth:sanctum', 'mobile.active', 'throttle:60,1'])->group(function (): void {
         Route::get('me', [MobileAuthController::class, 'me']);
@@ -16,6 +18,9 @@ Route::prefix('mobile')->group(function (): void {
         Route::post('logout', [MobileAuthController::class, 'logout']);
         Route::post('skilled-trade/clips', [SkilledTradeClipController::class, 'store']);
         Route::post('skilled-trade/clips/narrated', [SkilledTradeClipController::class, 'store'])->name('mobile.clips.narrated');
+        Route::post('skilled-trade/clips/chunks/init', [SkilledTradeClipController::class, 'initChunk']);
+        Route::post('skilled-trade/clips/chunks/complete', [SkilledTradeClipController::class, 'completeChunks']);
+        Route::post('skilled-trade/clips/chunks/{uploadId}', [SkilledTradeClipController::class, 'uploadChunk'])->whereUuid('uploadId');
         Route::get('skilled-trade/clips/{clip}', [SkilledTradeClipController::class, 'show'])->whereUuid('clip');
         Route::get('preferences/language', [MobilePreferenceController::class, 'showLanguage']);
         Route::patch('preferences/language', [MobilePreferenceController::class, 'updateLanguage']);

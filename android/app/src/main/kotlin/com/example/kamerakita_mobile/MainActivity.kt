@@ -369,9 +369,20 @@ class MainActivity : FlutterActivity() {
                     activityScope.launch(Dispatchers.IO) {
                         val tempFiles = mutableListOf<File>()
                         try {
-                            val video = resolveClipFile(File(recordingsDir, id), "video.mp4", tempFiles)
-                                ?: error("Video tidak ditemukan")
-                            val info = com.example.kamerakita_mobile.episode.Mp4Inspector.inspect(video)
+                            val clipDir = File(recordingsDir, id)
+                            val cachedSpecs = File(clipDir, "specs.json")
+                            val info: Map<String, Any?> = if (cachedSpecs.isFile) {
+                                val json = JSONObject(cachedSpecs.readText())
+                                json.keys().asSequence().associateWith { key ->
+                                    if (json.isNull(key)) null else json.get(key)
+                                }
+                            } else {
+                                val video = resolveClipFile(clipDir, "video.mp4", tempFiles)
+                                    ?: error("Video tidak ditemukan")
+                                val inspected = com.example.kamerakita_mobile.episode.Mp4Inspector.inspect(video)
+                                runCatching { cachedSpecs.writeText(JSONObject(inspected).toString()) }
+                                inspected
+                            }
                             withContext(Dispatchers.Main) {
                                 if (!isFinishing && !isDestroyed) result.success(info)
                             }
@@ -389,8 +400,20 @@ class MainActivity : FlutterActivity() {
                     activityScope.launch(Dispatchers.IO) {
                         val tempFiles = mutableListOf<File>()
                         try {
-                            val csv = resolveClipFile(File(recordingsDir, id), "imu.csv", tempFiles)
-                            val counts = if (csv == null) mapOf("ACCEL" to 0, "GYRO" to 0) else countImuSamples(csv)
+                            val clipDir = File(recordingsDir, id)
+                            val manifestFile = File(clipDir, "manifest.json")
+                            val manifestImu = if (manifestFile.isFile) {
+                                runCatching { JSONObject(manifestFile.readText()).optJSONObject("imu") }.getOrNull()
+                            } else null
+                            val counts = if (manifestImu != null && manifestImu.has("accel_samples") && manifestImu.has("gyro_samples")) {
+                                mapOf(
+                                    "ACCEL" to manifestImu.optInt("accel_samples", 0),
+                                    "GYRO" to manifestImu.optInt("gyro_samples", 0)
+                                )
+                            } else {
+                                val csv = resolveClipFile(clipDir, "imu.csv", tempFiles)
+                                if (csv == null) mapOf("ACCEL" to 0, "GYRO" to 0) else countImuSamples(csv)
+                            }
                             withContext(Dispatchers.Main) {
                                 if (!isFinishing && !isDestroyed) result.success(counts)
                             }
@@ -623,6 +646,12 @@ class MainActivity : FlutterActivity() {
                                     try {
                                         val saved = File(dir, "video.mp4")
                                         check(videoFile.renameTo(saved)) { "Gagal menyimpan MP4" }
+                                        val specs = runCatching {
+                                            com.example.kamerakita_mobile.episode.Mp4Inspector.inspect(saved)
+                                        }.getOrNull()
+                                        if (specs != null) {
+                                            File(dir, "specs.json").writeText(JSONObject(specs).toString())
+                                        }
                                         val finalPayload = episodeManager.finalizeEpisode(
                                             saved, csv, sessionTiming, capMeta, camMeta, imuMeta
                                         )

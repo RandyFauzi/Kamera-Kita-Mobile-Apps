@@ -26,6 +26,16 @@ void main() {
         return switch (call.method) {
           'imuStatus' => {'accelerometer': true, 'gyroscope': gyro},
           'countries' => {'ID': 'Indonesia'},
+          'history' => [
+            {
+              'id': 'test-clip',
+              'time': DateTime.now().millisecondsSinceEpoch,
+              'directory': dir.path,
+              'task': 'Woodworking',
+              'duration_ms': 65000,
+              'uploaded': false,
+            },
+          ],
           'inspect' => {
             'duration_ms': 65000,
             'width': 1920,
@@ -92,7 +102,8 @@ void main() {
           .pop({'id': 'test-clip', 'directory': dir.path});
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text('Hasil rekaman'), findsOneWidget);
+      expect(find.byType(RecordingHistory), findsOneWidget);
+      expect(find.text('Rekaman tersimpan · Siap diunggah'), findsOneWidget);
     },
   );
 }
