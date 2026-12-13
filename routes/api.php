@@ -16,6 +16,7 @@ Route::prefix('mobile')->group(function (): void {
         Route::get('me', [MobileAuthController::class, 'me']);
         Route::patch('me', [MobileAuthController::class, 'updateMe']);
         Route::post('logout', [MobileAuthController::class, 'logout']);
+        Route::get('skilled-trade/clips', [SkilledTradeClipController::class, 'index']);
         Route::post('skilled-trade/clips', [SkilledTradeClipController::class, 'store']);
         Route::post('skilled-trade/clips/narrated', [SkilledTradeClipController::class, 'store'])->name('mobile.clips.narrated');
         Route::post('skilled-trade/clips/chunks/init', [SkilledTradeClipController::class, 'initChunk']);
