@@ -200,6 +200,10 @@ class MainActivity : FlutterActivity() {
             object : PlatformViewFactory(null) {
                 override fun create(context: Context, viewId: Int, args: Any?): PlatformView {
                     previewView = PreviewView(context).apply {
+                        layoutParams = android.view.ViewGroup.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                        )
                         implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                         scaleType = PreviewView.ScaleType.FIT_CENTER
                     }
@@ -670,12 +674,26 @@ class MainActivity : FlutterActivity() {
     }
 
     private val displayManager get() = getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
+    private var lastDisplayRotation: Int = -1
     private val displayListener = object : android.hardware.display.DisplayManager.DisplayListener {
         override fun onDisplayAdded(id: Int) {}
         override fun onDisplayRemoved(id: Int) {}
         override fun onDisplayChanged(id: Int) {
-            previewView?.display?.let { display ->
-                if (display.displayId == id) cameraManager.updatePreviewRotation(display.rotation)
+            val view = previewView ?: return
+            val display = view.display ?: return
+            if (display.displayId != id) return
+            val newRotation = display.rotation
+            if (newRotation == lastDisplayRotation) return
+            lastDisplayRotation = newRotation
+            if (recordingActive) {
+                cameraManager.updatePreviewRotation(newRotation)
+            } else {
+                view.post {
+                    if (previewView === view && !recordingActive) {
+                        cameraManager.startCamera(view, preferWide = cameraManager.isUsingWide) {}
+                        view.requestLayout()
+                    }
+                }
             }
         }
     }
