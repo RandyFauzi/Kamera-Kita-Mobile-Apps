@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -7,6 +9,7 @@ import 'clear_glass.dart';
 import 'contributor_profile.dart';
 import 'language_settings.dart';
 import 'pre_record_sop.dart';
+import 'pusher_service.dart';
 import 'recording.dart';
 import 'task_catalog.dart';
 import 'task_detail.dart';
@@ -20,14 +23,54 @@ class CaptureTasks extends StatefulWidget {
   State<CaptureTasks> createState() => _CaptureTasksState();
 }
 
-class _CaptureTasksState extends State<CaptureTasks> {
+class _CaptureTasksState extends State<CaptureTasks>
+    with WidgetsBindingObserver {
   late Future<List<TaskDefinition>> _catalogFuture =
       TaskCatalogRepository.fetchTasks(
+        forceRefresh: true,
         languageCode: appLanguageNotifier.value.code,
       );
-  final Map<String, int> _activityIndex = {
-    'Repairs and DIY': 5, // Woodworking
-  };
+  StreamSubscription<PusherEvent>? _pusherSub;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    appLanguageNotifier.addListener(_onLanguageChanged);
+    _pusherSub = PusherService.instance.events.listen((event) {
+      if (event.event == 'tasks.updated') {
+        _refreshTasks();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _pusherSub?.cancel();
+    appLanguageNotifier.removeListener(_onLanguageChanged);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshTasks();
+    }
+  }
+
+  void _onLanguageChanged() {
+    _refreshTasks();
+  }
+
+  Future<void> _refreshTasks() async {
+    final next = TaskCatalogRepository.fetchTasks(
+      forceRefresh: true,
+      languageCode: appLanguageNotifier.value.code,
+    );
+    if (mounted) setState(() => _catalogFuture = next);
+    await next;
+  }
 
   Future<void> prepare(BuildContext context, TaskDefinition selected) async {
     bool startSop = false;
@@ -89,12 +132,6 @@ class _CaptureTasksState extends State<CaptureTasks> {
     );
   }
 
-  void _cycleActivity(String category, int count) {
-    setState(() {
-      _activityIndex[category] = ((_activityIndex[category] ?? 0) + 1) % count;
-    });
-  }
-
   void _showGuide(BuildContext context) {
     showDialog<void>(
       context: context,
@@ -138,22 +175,14 @@ class _CaptureTasksState extends State<CaptureTasks> {
             child: FutureBuilder<List<TaskDefinition>>(
               future: _catalogFuture,
               builder: (context, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting &&
+                    !snapshot.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
                 final items =
                     snapshot.data ?? TaskCatalogRepository.fallbackCatalog();
-                final grouped = <String, List<TaskDefinition>>{};
-                for (final item in items) {
-                  grouped.putIfAbsent(item.category, () => []).add(item);
-                }
-                final entries = grouped.entries.toList();
                 return RefreshIndicator(
-                  onRefresh: () async {
-                    final next = TaskCatalogRepository.fetchTasks(
-                      forceRefresh: true,
-                      languageCode: appLanguageNotifier.value.code,
-                    );
-                    setState(() => _catalogFuture = next);
-                    await next;
-                  },
+                  onRefresh: _refreshTasks,
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(20, 8, 20, 112),
                     children: [
@@ -181,17 +210,19 @@ class _CaptureTasksState extends State<CaptureTasks> {
                         ],
                       ),
                       const SizedBox(height: 6),
-                      const Row(
+                      Row(
                         children: [
-                          Icon(
+                          const Icon(
                             Icons.access_time_filled_rounded,
                             size: 16,
                             color: brandDeepBlue,
                           ),
-                          SizedBox(width: 6),
+                          const SizedBox(width: 6),
                           Text(
-                            '4 jam',
-                            style: TextStyle(
+                            TaskCatalogRepository.lastFetchFromServer
+                                ? '${items.length} tugas aktif · Tersinkronisasi'
+                                : '4 jam · Mode offline',
+                            style: const TextStyle(
                               color: brandMuted,
                               fontWeight: FontWeight.w600,
                               fontSize: 13.5,
@@ -200,130 +231,91 @@ class _CaptureTasksState extends State<CaptureTasks> {
                         ],
                       ),
                       const SizedBox(height: 18),
-                      for (final entry in entries) ...[
-                        Builder(
-                          builder: (context) {
-                            final options = entry.value;
-                            final currentIdx =
-                                (_activityIndex[entry.key] ?? 0) %
-                                options.length;
-                            final task = options[currentIdx];
-                            return Padding(
-                              padding: const EdgeInsets.only(bottom: 14),
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(
-                                    color: brandLine.withValues(alpha: 0.8),
-                                  ),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: brandInk.withValues(alpha: 0.045),
-                                      blurRadius: 16,
-                                      offset: const Offset(0, 4),
-                                    ),
-                                  ],
+                      for (final task in items)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 14),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(
+                                color: brandLine.withValues(alpha: 0.8),
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: brandInk.withValues(alpha: 0.045),
+                                  blurRadius: 16,
+                                  offset: const Offset(0, 4),
                                 ),
-                                child: Material(
-                                  color: Colors.transparent,
-                                  borderRadius: BorderRadius.circular(20),
-                                  clipBehavior: Clip.antiAlias,
-                                  child: InkWell(
-                                    onTap: () => prepare(context, task),
-                                    child: Padding(
-                                      padding: const EdgeInsets.fromLTRB(
-                                        18,
-                                        16,
-                                        14,
-                                        16,
+                              ],
+                            ),
+                            child: Material(
+                              color: Colors.transparent,
+                              borderRadius: BorderRadius.circular(20),
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                onTap: () => prepare(context, task),
+                                child: Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    18,
+                                    16,
+                                    14,
+                                    16,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        task.taskName,
+                                        style: const TextStyle(
+                                          fontSize: 17,
+                                          height: 1.28,
+                                          fontWeight: FontWeight.w700,
+                                          color: brandInk,
+                                        ),
                                       ),
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        task.category,
+                                        style: const TextStyle(
+                                          fontSize: 13.5,
+                                          color: brandMuted,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 12),
+                                      Row(
                                         children: [
-                                          Row(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Expanded(
-                                                child: Text(
-                                                  task.taskName,
-                                                  style: const TextStyle(
-                                                    fontSize: 17,
-                                                    height: 1.28,
-                                                    fontWeight: FontWeight.w700,
-                                                    color: brandInk,
-                                                  ),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 8),
-                                              IconButton(
-                                                tooltip: 'Ganti aktivitas',
-                                                visualDensity:
-                                                    VisualDensity.compact,
-                                                padding: EdgeInsets.zero,
-                                                constraints:
-                                                    const BoxConstraints(
-                                                      minWidth: 32,
-                                                      minHeight: 32,
-                                                    ),
-                                                onPressed: () => _cycleActivity(
-                                                  entry.key,
-                                                  options.length,
-                                                ),
-                                                icon: const Icon(
-                                                  Icons.refresh_rounded,
-                                                  size: 20,
-                                                  color: brandMuted,
-                                                ),
-                                              ),
-                                            ],
+                                          const Icon(
+                                            Icons.access_time_filled_rounded,
+                                            size: 16,
+                                            color: brandBlue,
                                           ),
-                                          const SizedBox(height: 4),
+                                          const SizedBox(width: 6),
                                           Text(
-                                            task.category,
+                                            'Perkiraan ${task.estimatedMinutes} mnt',
                                             style: const TextStyle(
                                               fontSize: 13.5,
-                                              color: brandMuted,
-                                              fontWeight: FontWeight.w500,
+                                              fontWeight: FontWeight.w600,
+                                              color: brandInk,
                                             ),
                                           ),
-                                          const SizedBox(height: 12),
-                                          Row(
-                                            children: [
-                                              const Icon(
-                                                Icons.access_time_filled_rounded,
-                                                size: 16,
-                                                color: brandBlue,
-                                              ),
-                                              const SizedBox(width: 6),
-                                              Text(
-                                                'Perkiraan ${task.estimatedMinutes} mnt',
-                                                style: const TextStyle(
-                                                  fontSize: 13.5,
-                                                  fontWeight: FontWeight.w600,
-                                                  color: brandInk,
-                                                ),
-                                              ),
-                                              const Spacer(),
-                                              const Icon(
-                                                Icons.chevron_right_rounded,
-                                                size: 22,
-                                                color: brandMuted,
-                                              ),
-                                            ],
+                                          const Spacer(),
+                                          const Icon(
+                                            Icons.chevron_right_rounded,
+                                            size: 22,
+                                            color: brandMuted,
                                           ),
                                         ],
                                       ),
-                                    ),
+                                    ],
                                   ),
                                 ),
                               ),
-                            );
-                          },
+                            ),
+                          ),
                         ),
-                      ],
                     ],
                   ),
                 );

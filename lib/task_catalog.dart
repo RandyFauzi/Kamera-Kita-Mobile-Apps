@@ -57,6 +57,9 @@ class TaskDefinition {
 
 class TaskCatalogRepository {
   static List<TaskDefinition>? _cached;
+  static DateTime? _cachedAt;
+  static bool lastFetchFromServer = false;
+  static const Duration _cacheTtl = Duration(seconds: 30);
 
   static const _defaultGuides = <String, (int, List<String>, List<String>)>{
     'Woodworking': (
@@ -147,6 +150,7 @@ class TaskCatalogRepository {
 
   static void invalidateCache() {
     _cached = null;
+    _cachedAt = null;
   }
 
   /// Fetches tasks dynamically from the shared dashboard database API.
@@ -156,7 +160,12 @@ class TaskCatalogRepository {
     String? languageCode,
     Dio? client,
   }) async {
-    if (!forceRefresh && _cached != null) return _cached!;
+    final cacheValid =
+        !forceRefresh &&
+        _cached != null &&
+        _cachedAt != null &&
+        DateTime.now().difference(_cachedAt!) < _cacheTtl;
+    if (cacheValid) return _cached!;
 
     if (!kIsWeb || client != null) {
       try {
@@ -174,6 +183,8 @@ class TaskCatalogRepository {
               .whereType<Map>()
               .map((e) => TaskDefinition.fromJson(Map<String, dynamic>.from(e)))
               .toList();
+          _cachedAt = DateTime.now();
+          lastFetchFromServer = true;
           return _cached!;
         }
       } catch (_) {
@@ -181,7 +192,9 @@ class TaskCatalogRepository {
       }
     }
 
+    lastFetchFromServer = false;
     _cached = fallbackCatalog();
+    _cachedAt = null;
     return _cached!;
   }
 
