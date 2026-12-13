@@ -55,31 +55,41 @@ class RecordingHistory extends StatelessWidget {
       appBar: AppBar(title: const KameraKitaBrandTitle(section: 'Rekaman Saya')),
       body: ValueListenableBuilder<int>(
         valueListenable: historyRevision,
-        builder: (context, revision, _) => FutureBuilder<List<dynamic>?>(
-          future: kIsWeb
-              ? Future.value([
-                  {
-                    'id': 'preview-clip-1',
-                    'time': DateTime.now()
-                        .subtract(const Duration(hours: 2))
-                        .millisecondsSinceEpoch,
-                    'directory': '/preview/1',
-                    'task': 'Woodworking',
-                    'duration_ms': 360000,
-                    'uploaded': false,
-                  },
-                  {
-                    'id': 'preview-clip-2',
-                    'time': DateTime.now()
-                        .subtract(const Duration(days: 1))
-                        .millisecondsSinceEpoch,
-                    'directory': '/preview/2',
-                    'task': 'Soldering and microsoldering',
-                    'duration_ms': 480000,
-                    'uploaded': true,
-                  },
-                ])
-              : _camera.invokeListMethod<dynamic>('history'),
+        builder: (context, revision, _) => FutureBuilder<(List<dynamic>?, ServerClipsSnapshot)>(
+          future: () async {
+            final localFuture = kIsWeb
+                ? Future.value(<dynamic>[
+                    {
+                      'id': 'preview-clip-1',
+                      'time': DateTime.now()
+                          .subtract(const Duration(hours: 2))
+                          .millisecondsSinceEpoch,
+                      'directory': '/preview/1',
+                      'task': 'Woodworking',
+                      'duration_ms': 360000,
+                      'uploaded': false,
+                    },
+                    {
+                      'id': 'preview-clip-2',
+                      'time': DateTime.now()
+                          .subtract(const Duration(days: 1))
+                          .millisecondsSinceEpoch,
+                      'directory': '/preview/2',
+                      'task': 'Soldering and microsoldering',
+                      'duration_ms': 480000,
+                      'uploaded': true,
+                    },
+                  ])
+                : _camera.invokeListMethod<dynamic>('history');
+            final results = await Future.wait<dynamic>([
+              localFuture,
+              ServerClipStatusRepository.fetch(),
+            ]);
+            return (
+              results[0] as List<dynamic>?,
+              results[1] as ServerClipsSnapshot,
+            );
+          }(),
           builder: (context, snapshot) {
             if (snapshot.hasError) {
               return const Center(child: Text('Gagal membaca riwayat.'));
@@ -87,7 +97,8 @@ class RecordingHistory extends StatelessWidget {
             if (!snapshot.hasData) {
               return const Center(child: CircularProgressIndicator());
             }
-            final clips = snapshot.data!;
+            final clips = snapshot.data!.$1!;
+            final serverSnapshot = snapshot.data!.$2;
             if (clips.isEmpty) {
               return const Center(
                 child: Padding(
@@ -132,9 +143,12 @@ class RecordingHistory extends StatelessWidget {
                       (clip['duration_ms'] as num?)?.toInt(),
                     );
                     final up = uploadStates[id] ?? const ClipUploadState();
+                    final serverClip =
+                        serverSnapshot.byId[id.toLowerCase()];
                     final isUploaded =
                         clip['uploaded'] == true ||
-                        up.phase == ClipUploadPhase.uploaded;
+                        up.phase == ClipUploadPhase.uploaded ||
+                        serverClip != null;
                     final isNew = highlightId != null && highlightId == id;
 
                     return Card(
@@ -298,40 +312,66 @@ class RecordingHistory extends StatelessWidget {
                                     ],
                                   ),
                                 ] else if (isUploaded) ...[
-                                  Row(
-                                    children: [
-                                      const Icon(
-                                        Icons.verified_rounded,
-                                        size: 16,
-                                        color: Color(0xFF15803D),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      const Expanded(
-                                        child: Text(
-                                          'Tersimpan di server · Menunggu review',
-                                          style: TextStyle(
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w600,
-                                            color: Color(0xFF15803D),
-                                          ),
+                                  Builder(
+                                    builder: (context) {
+                                      final qcStatus =
+                                          serverClip?.qcStatus ?? 'pending';
+                                      final (icon, color, label) =
+                                          switch (qcStatus) {
+                                        'approved' => (
+                                          Icons.verified_rounded,
+                                          const Color(0xFF15803D),
+                                          'Lulus · Disetujui server',
                                         ),
-                                      ),
-                                      TextButton(
-                                        onPressed: () async {
-                                          await Navigator.push(
-                                            context,
-                                            MaterialPageRoute(
-                                              builder: (_) => ClipReview(
-                                                id: id,
-                                                directory: clip['directory'],
+                                        'revision_requested' => (
+                                          Icons.edit_note_rounded,
+                                          const Color(0xFFD97706),
+                                          'Perlu revisi${serverClip?.reason != null && serverClip!.reason!.isNotEmpty ? ': ${serverClip.reason}' : ''}',
+                                        ),
+                                        'rejected' => (
+                                          Icons.cancel_rounded,
+                                          const Color(0xFFB91C1C),
+                                          'Ditolak${serverClip?.reason != null && serverClip!.reason!.isNotEmpty ? ': ${serverClip.reason}' : ''}',
+                                        ),
+                                        _ => (
+                                          Icons.hourglass_top_rounded,
+                                          brandBlue,
+                                          'Tersimpan di server · Menunggu review',
+                                        ),
+                                      };
+                                      return Row(
+                                        children: [
+                                          Icon(icon, size: 16, color: color),
+                                          const SizedBox(width: 6),
+                                          Expanded(
+                                            child: Text(
+                                              label,
+                                              style: TextStyle(
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w600,
+                                                color: color,
                                               ),
                                             ),
-                                          );
-                                          historyRevision.value++;
-                                        },
-                                        child: const Text('Detail'),
-                                      ),
-                                    ],
+                                          ),
+                                          TextButton(
+                                            onPressed: () async {
+                                              await Navigator.push(
+                                                context,
+                                                MaterialPageRoute(
+                                                  builder: (_) => ClipReview(
+                                                    id: id,
+                                                    directory:
+                                                        clip['directory'],
+                                                  ),
+                                                ),
+                                              );
+                                              historyRevision.value++;
+                                            },
+                                            child: const Text('Detail'),
+                                          ),
+                                        ],
+                                      );
+                                    },
                                   ),
                                 ] else ...[
                                   Row(

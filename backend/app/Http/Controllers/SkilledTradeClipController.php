@@ -2,9 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Clip;
+use App\Models\QcReview;
 use App\Services\ClipIndexer;
 use App\Services\ImuCsv;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -13,6 +16,80 @@ use Throwable;
 
 class SkilledTradeClipController extends Controller
 {
+    public function index(Request $request)
+    {
+        $owner = $request->user();
+        $ownerId = $owner->getKey();
+
+        $latestReviews = DB::table('qc_reviews')
+            ->selectRaw('clip_revision_id, max(id) as latest_id')
+            ->groupBy('clip_revision_id');
+
+        $rows = Clip::query()
+            ->where('clips.user_id', $ownerId)
+            ->join('clip_revisions', function ($join): void {
+                $join->on('clip_revisions.clip_id', '=', 'clips.id')
+                    ->on('clip_revisions.hash', '=', 'clips.active_hash');
+            })
+            ->leftJoinSub($latestReviews, 'latest_reviews', function ($join): void {
+                $join->on('latest_reviews.clip_revision_id', '=', 'clip_revisions.id');
+            })
+            ->leftJoin('qc_reviews', 'qc_reviews.id', '=', 'latest_reviews.latest_id')
+            ->orderByDesc('clips.received_at')
+            ->get([
+                'clips.uuid',
+                'clips.active_hash',
+                'clips.received_at',
+                'clip_revisions.task_name',
+                'clip_revisions.narrated',
+                DB::raw("coalesce(qc_reviews.decision, 'pending') as qc_status"),
+                'qc_reviews.reason',
+            ]);
+
+        $approvedSeconds = 0.0;
+        $uploadedSeconds = 0.0;
+        $rejectedSeconds = 0.0;
+
+        $clips = $rows->map(function ($row) use ($ownerId, &$approvedSeconds, &$uploadedSeconds, &$rejectedSeconds): array {
+            $uuid = strtolower((string) $row->uuid);
+            $metaPath = Storage::disk('local')->path("clips/$ownerId/$uuid/revisions/{$row->active_hash}/metadata.json");
+            $duration = 0.0;
+            if (File::isFile($metaPath)) {
+                $meta = json_decode(File::get($metaPath), true);
+                if (is_array($meta) && isset($meta['duration'])) {
+                    $duration = (float) $meta['duration'];
+                }
+            }
+
+            $uploadedSeconds += $duration;
+            if ($row->qc_status === 'approved') {
+                $approvedSeconds += $duration;
+            } elseif ($row->qc_status === 'rejected') {
+                $rejectedSeconds += $duration;
+            }
+
+            return [
+                'clip_id' => $uuid,
+                'task_name' => $row->task_name,
+                'narrated' => (bool) $row->narrated,
+                'qc_status' => $row->qc_status,
+                'qc_label' => QcReview::LABELS[$row->qc_status] ?? 'Menunggu review',
+                'reason' => $row->reason,
+                'duration_seconds' => $duration,
+                'received_at' => $row->received_at?->toIso8601String(),
+            ];
+        })->values();
+
+        return response()->json([
+            'clips' => $clips,
+            'summary' => [
+                'total_clips' => $clips->count(),
+                'approved_seconds' => $approvedSeconds,
+                'uploaded_seconds' => $uploadedSeconds,
+                'rejected_seconds' => $rejectedSeconds,
+            ],
+        ]);
+    }
     public function initChunk(Request $request)
     {
         $data = $request->validate([

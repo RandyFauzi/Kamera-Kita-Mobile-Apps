@@ -13,6 +13,7 @@ import 'glass_bottom_nav.dart';
 import 'language_settings.dart';
 import 'legal_privacy.dart';
 import 'notification_settings.dart';
+import 'upload_queue.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -195,19 +196,28 @@ class ProfileDashboard extends StatelessWidget {
     );
   }
 
-  Future<List<dynamic>> _loadHistory() async {
-    if (kIsWeb) return const [];
-    try {
-      return await const MethodChannel(
-            'kamerakita.ai/camera_sensor',
-          ).invokeListMethod<dynamic>('history') ??
-          const [];
-    } catch (_) {
-      return const [];
-    }
+  Future<(List<dynamic>, ServerClipsSnapshot)> _loadDashboardData() async {
+    final localFuture = kIsWeb
+        ? Future.value(const <dynamic>[])
+        : const MethodChannel('kamerakita.ai/camera_sensor')
+              .invokeListMethod<dynamic>('history')
+              .then<List<dynamic>>((v) => v ?? const [])
+              .catchError((Object _) => const <dynamic>[]);
+    final results = await Future.wait<dynamic>([
+      localFuture,
+      ServerClipStatusRepository.fetch(),
+    ]);
+    return (
+      results[0] as List<dynamic>,
+      results[1] as ServerClipsSnapshot,
+    );
   }
 
-  static String _formatHours(double hours) => '${hours.toStringAsFixed(1)}h';
+  static String _formatHours(double hours) {
+    if (hours <= 0) return '0.0h';
+    if (hours < 0.1) return '${hours.toStringAsFixed(2)}h';
+    return '${hours.toStringAsFixed(1)}h';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -236,34 +246,46 @@ class ProfileDashboard extends StatelessWidget {
         body: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 720),
-            child: ValueListenableBuilder<int>(
-              valueListenable: historyRevision,
-              builder: (context, _, _) => FutureBuilder<List<dynamic>>(
-                future: _loadHistory(),
-                builder: (context, snapshot) {
-                  final clips = snapshot.data ?? const [];
-                  var productionMs = 0;
-                  var uploadedMs = 0;
-                  var rejectedMs = 0;
-                  var approvedMs = 0;
-                  for (final raw in clips) {
-                    if (raw is! Map) continue;
-                    final ms = (raw['duration_ms'] as num?)?.toInt() ?? 0;
-                    productionMs += ms;
-                    if (raw['uploaded'] == true) uploadedMs += ms;
-                    if (raw['local_result'] == 'Perlu perbaikan') {
-                      rejectedMs += ms;
+            child: ValueListenableBuilder<String?>(
+              valueListenable: ApiClient.instance.tokenNotifier,
+              builder: (context, _, _) => ValueListenableBuilder<int>(
+                valueListenable: historyRevision,
+                builder: (context, _, _) =>
+                    FutureBuilder<(List<dynamic>, ServerClipsSnapshot)>(
+                  future: _loadDashboardData(),
+                  builder: (context, snapshot) {
+                    final clips = snapshot.data?.$1 ?? const [];
+                    final server =
+                        snapshot.data?.$2 ?? const ServerClipsSnapshot();
+                    var localProductionMs = 0;
+                    var localUploadedMs = 0;
+                    var localRejectedMs = 0;
+                    for (final raw in clips) {
+                      if (raw is! Map) continue;
+                      final ms = (raw['duration_ms'] as num?)?.toInt() ?? 0;
+                      localProductionMs += ms;
+                      if (raw['uploaded'] == true) localUploadedMs += ms;
+                      if (raw['local_result'] == 'Perlu perbaikan') {
+                        localRejectedMs += ms;
+                      }
                     }
-                    if (raw['uploaded'] == true &&
-                        raw['local_result'] == 'Lolos pemeriksaan lokal') {
-                      approvedMs += ms;
-                    }
-                  }
-                  final productionHours = productionMs / 3600000.0;
-                  final uploadedHours = uploadedMs / 3600000.0;
-                  final rejectedHours = rejectedMs / 3600000.0;
-                  final approvedHours = approvedMs / 3600000.0;
-                  final progressFraction = (approvedHours / 50.0).clamp(0.0, 1.0);
+                    final serverProdMs = (server.uploadedSeconds * 1000).round();
+                    final productionHours =
+                        (localProductionMs > serverProdMs
+                                ? localProductionMs
+                                : serverProdMs) /
+                            3600000.0;
+                    final uploadedHours =
+                        (server.uploadedSeconds > 0
+                                ? server.uploadedSeconds / 3600.0
+                                : localUploadedMs / 3600000.0);
+                    final rejectedHours =
+                        (server.rejectedSeconds > 0
+                                ? server.rejectedSeconds / 3600.0
+                                : localRejectedMs / 3600000.0);
+                    final approvedHours = server.approvedSeconds / 3600.0;
+                    final progressFraction =
+                        (approvedHours / 50.0).clamp(0.0, 1.0);
 
                   return ListView(
                     padding: const EdgeInsets.fromLTRB(20, 12, 20, 112),
@@ -550,6 +572,7 @@ class ProfileDashboard extends StatelessWidget {
           ),
         ),
       ),
+    ),
     );
   }
 }

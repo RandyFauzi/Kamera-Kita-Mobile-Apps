@@ -24,10 +24,84 @@ class ClipUploadState {
   final String? statusText;
   final String? errorMessage;
 
+  final bool getIsBusyPlaceholder = false;
   bool get isBusy =>
       phase == ClipUploadPhase.preparing ||
       phase == ClipUploadPhase.uploading ||
       phase == ClipUploadPhase.completing;
+}
+
+class ServerClipStatus {
+  const ServerClipStatus({
+    required this.clipId,
+    required this.qcStatus,
+    required this.qcLabel,
+    this.reason,
+    this.durationSeconds = 0,
+  });
+
+  final String clipId;
+  final String qcStatus; // approved | revision_requested | rejected | pending
+  final String qcLabel;
+  final String? reason;
+  final double durationSeconds;
+}
+
+class ServerClipsSnapshot {
+  const ServerClipsSnapshot({
+    this.byId = const {},
+    this.approvedSeconds = 0,
+    this.uploadedSeconds = 0,
+    this.rejectedSeconds = 0,
+  });
+
+  final Map<String, ServerClipStatus> byId;
+  final double approvedSeconds;
+  final double uploadedSeconds;
+  final double rejectedSeconds;
+}
+
+class ServerClipStatusRepository {
+  static Future<ServerClipsSnapshot> fetch({Dio? client}) async {
+    if ((kIsWeb || !ApiClient.instance.isAuthenticated) && client == null) {
+      return const ServerClipsSnapshot();
+    }
+    try {
+      final dio = client ?? ApiClient.instance.dio;
+      final res = await dio.get<dynamic>('/mobile/skilled-trade/clips');
+      final data = res.data;
+      if (data is! Map) return const ServerClipsSnapshot();
+
+      final map = <String, ServerClipStatus>{};
+      final rawClips = data['clips'];
+      if (rawClips is List) {
+        for (final item in rawClips.whereType<Map>()) {
+          final id = item['clip_id']?.toString().toLowerCase() ?? '';
+          if (id.isEmpty) continue;
+          map[id] = ServerClipStatus(
+            clipId: id,
+            qcStatus: (item['qc_status'] ?? 'pending').toString(),
+            qcLabel: (item['qc_label'] ?? 'Menunggu review').toString(),
+            reason: item['reason']?.toString(),
+            durationSeconds:
+                (item['duration_seconds'] as num?)?.toDouble() ?? 0.0,
+          );
+        }
+      }
+      final summary = data['summary'] is Map ? data['summary'] as Map : const {};
+      return ServerClipsSnapshot(
+        byId: map,
+        approvedSeconds:
+            (summary['approved_seconds'] as num?)?.toDouble() ?? 0.0,
+        uploadedSeconds:
+            (summary['uploaded_seconds'] as num?)?.toDouble() ?? 0.0,
+        rejectedSeconds:
+            (summary['rejected_seconds'] as num?)?.toDouble() ?? 0.0,
+      );
+    } catch (_) {
+      return const ServerClipsSnapshot();
+    }
+  }
 }
 
 class UploadQueueManager {
