@@ -5,6 +5,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kamerakita_mobile/upload_queue.dart';
 
 void main() {
+  test('adaptiveProfile scales chunk size and parallelism for large videos', () {
+    const mb = 1024 * 1024;
+    expect(UploadQueueManager.adaptiveProfile(40 * mb), (5 * mb, 4));
+    expect(UploadQueueManager.adaptiveProfile(250 * mb), (8 * mb, 5));
+    expect(UploadQueueManager.adaptiveProfile(1200 * mb), (12 * mb, 6));
+  });
+
   test('formatDioError explains common upload failures clearly', () {
     final socketErr = DioException(
       requestOptions: RequestOptions(path: '/mobile/skilled-trade/clips'),

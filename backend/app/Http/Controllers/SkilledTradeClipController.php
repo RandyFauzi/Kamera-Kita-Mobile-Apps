@@ -234,6 +234,17 @@ class SkilledTradeClipController extends Controller
         );
     }
 
+    public function ingestFromPaths(
+        Request $request,
+        array $data,
+        string $videoPath,
+        ?string $narrationPath,
+        ImuCsv $imu,
+        ClipIndexer $indexer
+    ) {
+        return $this->ingestClip($request, $data, $videoPath, $narrationPath, $imu, $indexer);
+    }
+
     private function ingestClip(
         Request $request,
         array $data,

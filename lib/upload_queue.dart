@@ -112,7 +112,19 @@ class UploadQueueManager {
   static const MethodChannel _channel = MethodChannel(
     'kamerakita.ai/camera_sensor',
   );
-  static const int chunkSizeBytes = 2 * 1024 * 1024; // 2 MB
+  static const int chunkSizeBytes = 5 * 1024 * 1024; // 5 MB default
+  static const int parallelWorkers = 4;
+
+  static (int chunkSize, int workers) adaptiveProfile(int totalBytes) {
+    const mb = 1024 * 1024;
+    if (totalBytes >= 500 * mb) {
+      return (12 * mb, 6); // 1GB+ -> 12 MB x 6 workers
+    }
+    if (totalBytes >= 100 * mb) {
+      return (8 * mb, 5); // 100-500 MB -> 8 MB x 5 workers
+    }
+    return (5 * mb, 4); // < 100 MB -> 5 MB x 4 workers
+  }
 
   final ValueNotifier<Map<String, ClipUploadState>> statesNotifier =
       ValueNotifier<Map<String, ClipUploadState>>({});
@@ -297,21 +309,23 @@ class UploadQueueManager {
 
       Response<dynamic> response;
       try {
-        final videoUploadId = await _uploadFileInChunks(
+        final videoResult = await _uploadFileParallelV2(
           client,
           clipId,
           File(videoPath),
           'video',
+          checkpointFile: file('upload_checkpoint_video.json'),
           baseProgress: 0.0,
           progressSpan: activeVersion == null ? 0.90 : 0.75,
         );
-        String? narrationUploadId;
+        _ParallelUploadResult? narrationResult;
         if (activeVersion != null) {
-          narrationUploadId = await _uploadFileInChunks(
+          narrationResult = await _uploadFileParallelV2(
             client,
             clipId,
             file('narration/$activeVersion.mp4'),
             'narration_video',
+            checkpointFile: file('upload_checkpoint_narration.json'),
             baseProgress: 0.75,
             progressSpan: 0.15,
           );
@@ -325,15 +339,19 @@ class UploadQueueManager {
           ),
         );
         response = await client.post<dynamic>(
-          '/mobile/skilled-trade/clips/chunks/complete',
+          '/mobile/uploads/${videoResult.sessionId}/complete',
           data: FormData.fromMap({
             'clip_id': clipId,
             'metadata': metadataJson,
             'inspection': inspectionJson,
             'review': reviewJson,
-            'video_upload_id': videoUploadId,
-            if (narrationUploadId != null)
-              'narration_upload_id': narrationUploadId,
+            if (videoResult.parts.isNotEmpty)
+              'parts': jsonEncode(videoResult.parts),
+            if (narrationResult != null) ...{
+              'narration_session_id': narrationResult.sessionId,
+              if (narrationResult.parts.isNotEmpty)
+                'narration_parts': jsonEncode(narrationResult.parts),
+            },
             if (await imuFile.exists())
               'sensor': await MultipartFile.fromFile(imuFile.path),
             if (await file('manifest.json').exists())
@@ -349,48 +367,102 @@ class UploadQueueManager {
       } on DioException catch (e) {
         final code = e.response?.statusCode;
         if (code != 404 && code != 405) rethrow;
-        response = await client.post<dynamic>(
-          activeVersion == null
-              ? '/mobile/skilled-trade/clips'
-              : '/mobile/skilled-trade/clips/narrated',
-          data: FormData.fromMap({
-            'clip_id': clipId,
-            'metadata': metadataJson,
-            'inspection': inspectionJson,
-            'review': reviewJson,
-            if (activeVersion != null)
-              'narration_video': await MultipartFile.fromFile(
-                file('narration/$activeVersion.mp4').path,
+        try {
+          final videoUploadId = await _uploadFileInChunks(
+            client,
+            clipId,
+            File(videoPath),
+            'video',
+            baseProgress: 0.0,
+            progressSpan: activeVersion == null ? 0.90 : 0.75,
+          );
+          String? narrationUploadId;
+          if (activeVersion != null) {
+            narrationUploadId = await _uploadFileInChunks(
+              client,
+              clipId,
+              file('narration/$activeVersion.mp4'),
+              'narration_video',
+              baseProgress: 0.75,
+              progressSpan: 0.15,
+            );
+          }
+          _setState(
+            clipId,
+            const ClipUploadState(
+              phase: ClipUploadPhase.completing,
+              progress: 0.95,
+              statusText: 'Menyelesaikan arsip di server…',
+            ),
+          );
+          response = await client.post<dynamic>(
+            '/mobile/skilled-trade/clips/chunks/complete',
+            data: FormData.fromMap({
+              'clip_id': clipId,
+              'metadata': metadataJson,
+              'inspection': inspectionJson,
+              'review': reviewJson,
+              'video_upload_id': videoUploadId,
+              if (narrationUploadId != null)
+                'narration_upload_id': narrationUploadId,
+              if (await imuFile.exists())
+                'sensor': await MultipartFile.fromFile(imuFile.path),
+              if (await file('manifest.json').exists())
+                'manifest': await MultipartFile.fromFile(
+                  file('manifest.json').path,
+                ),
+              if (rev['other_people'] == true)
+                'consent[]': [
+                  for (final f in consents) await MultipartFile.fromFile(f.path),
+                ],
+            }),
+          );
+        } on DioException catch (legacyErr) {
+          final legacyCode = legacyErr.response?.statusCode;
+          if (legacyCode != 404 && legacyCode != 405) rethrow;
+          response = await client.post<dynamic>(
+            activeVersion == null
+                ? '/mobile/skilled-trade/clips'
+                : '/mobile/skilled-trade/clips/narrated',
+            data: FormData.fromMap({
+              'clip_id': clipId,
+              'metadata': metadataJson,
+              'inspection': inspectionJson,
+              'review': reviewJson,
+              if (activeVersion != null)
+                'narration_video': await MultipartFile.fromFile(
+                  file('narration/$activeVersion.mp4').path,
+                  contentType: DioMediaType('video', 'mp4'),
+                ),
+              'video': await MultipartFile.fromFile(
+                videoPath,
                 contentType: DioMediaType('video', 'mp4'),
               ),
-            'video': await MultipartFile.fromFile(
-              videoPath,
-              contentType: DioMediaType('video', 'mp4'),
-            ),
-            if (await imuFile.exists())
-              'sensor': await MultipartFile.fromFile(imuFile.path),
-            if (await file('manifest.json').exists())
-              'manifest': await MultipartFile.fromFile(
-                file('manifest.json').path,
-              ),
-            if (rev['other_people'] == true)
-              'consent[]': [
-                for (final f in consents) await MultipartFile.fromFile(f.path),
-              ],
-          }),
-          onSendProgress: (sent, total) {
-            if (total <= 0) return;
-            final pct = (sent / total).clamp(0.0, 1.0);
-            _setState(
-              clipId,
-              ClipUploadState(
-                phase: ClipUploadPhase.uploading,
-                progress: pct,
-                statusText: 'Mengunggah ${(pct * 100).round()}%',
-              ),
-            );
-          },
-        );
+              if (await imuFile.exists())
+                'sensor': await MultipartFile.fromFile(imuFile.path),
+              if (await file('manifest.json').exists())
+                'manifest': await MultipartFile.fromFile(
+                  file('manifest.json').path,
+                ),
+              if (rev['other_people'] == true)
+                'consent[]': [
+                  for (final f in consents) await MultipartFile.fromFile(f.path),
+                ],
+            }),
+            onSendProgress: (sent, total) {
+              if (total <= 0) return;
+              final pct = (sent / total).clamp(0.0, 1.0);
+              _setState(
+                clipId,
+                ClipUploadState(
+                  phase: ClipUploadPhase.uploading,
+                  progress: pct,
+                  statusText: 'Mengunggah ${(pct * 100).round()}%',
+                ),
+              );
+            },
+          );
+        }
       }
 
       if (response.data is! Map ||
@@ -405,6 +477,12 @@ class UploadQueueManager {
         'uploaded': true,
         'uploaded_at': DateTime.now().toUtc().toIso8601String(),
       });
+      for (final cp in [
+        file('upload_checkpoint_video.json'),
+        file('upload_checkpoint_narration.json'),
+      ]) {
+        if (await cp.exists()) await cp.delete();
+      }
 
       _setState(
         clipId,
@@ -434,6 +512,242 @@ class UploadQueueManager {
           .invokeMethod<void>('cleanupUploadFiles', {'id': clipId})
           .catchError((Object _) {});
     }
+  }
+
+  Future<_ParallelUploadResult> _uploadFileParallelV2(
+    Dio client,
+    String clipId,
+    File source,
+    String assetType, {
+    required File checkpointFile,
+    required double baseProgress,
+    required double progressSpan,
+  }) async {
+    final totalBytes = await source.length();
+    final (chosenChunkSize, workersCount) = adaptiveProfile(totalBytes);
+
+    String? sessionId;
+    String? driver;
+    int effectiveChunkSize = chosenChunkSize;
+    int totalParts = (totalBytes / effectiveChunkSize).ceil().clamp(1, 10000);
+    Map<int, String> presignedList = const {};
+    final etagByPart = <int, String>{};
+    final completedPartSet = <int>{};
+
+    if (await checkpointFile.exists()) {
+      try {
+        final saved = jsonDecode(await checkpointFile.readAsString());
+        if (saved is Map &&
+            saved['total_bytes'] == totalBytes &&
+            saved['chunk_size'] == chosenChunkSize &&
+            saved['session_id'] is String &&
+            saved['driver'] is String) {
+          final createdMs = (saved['created_at_ms'] as num?)?.toInt() ?? 0;
+          final ageMs = DateTime.now().millisecondsSinceEpoch - createdMs;
+          // Reuse checkpoint if under 90 minutes old (well inside 2h R2 TTL).
+          if (ageMs < 90 * 60 * 1000) {
+            sessionId = saved['session_id'] as String;
+            driver = saved['driver'] as String;
+            if (saved['presigned_parts'] is Map) {
+              presignedList = (saved['presigned_parts'] as Map).map(
+                (k, v) => MapEntry(int.parse(k.toString()), v.toString()),
+              );
+            }
+            if (saved['etags'] is Map) {
+              for (final entry in (saved['etags'] as Map).entries) {
+                final p = int.parse(entry.key.toString());
+                etagByPart[p] = entry.value.toString();
+                completedPartSet.add(p);
+              }
+            }
+            if (saved['completed_parts'] is List) {
+              for (final p in (saved['completed_parts'] as List)) {
+                completedPartSet.add((p as num).toInt());
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (sessionId == null || driver == null) {
+      final initRes = await client.post<dynamic>(
+        '/mobile/uploads/init',
+        data: {
+          'clip_id': clipId,
+          'asset_type': assetType,
+          'total_bytes': totalBytes,
+          'chunk_size': chosenChunkSize,
+        },
+      );
+      final initData = initRes.data as Map;
+      sessionId = initData['upload_session_id'].toString();
+      driver = initData['driver'].toString();
+      effectiveChunkSize =
+          (initData['chunk_size'] as num?)?.toInt() ?? chosenChunkSize;
+      totalParts = (initData['total_parts'] as num?)?.toInt() ??
+          (totalBytes / effectiveChunkSize).ceil().clamp(1, 10000);
+      presignedList = initData['parts'] is List
+          ? Map<int, String>.fromEntries(
+              (initData['parts'] as List).whereType<Map>().map(
+                (p) => MapEntry(
+                  (p['part_number'] as num).toInt(),
+                  p['url'].toString(),
+                ),
+              ),
+            )
+          : const <int, String>{};
+    }
+
+    final sentByPart = List<int>.filled(totalParts, 0);
+    for (final p in completedPartSet) {
+      if (p >= 1 && p <= totalParts) {
+        final offset = (p - 1) * effectiveChunkSize;
+        sentByPart[p - 1] = min(effectiveChunkSize, totalBytes - offset);
+      }
+    }
+
+    Future<void> saveCheckpoint() async {
+      try {
+        await checkpointFile.writeAsString(
+          jsonEncode({
+            'session_id': sessionId,
+            'driver': driver,
+            'total_bytes': totalBytes,
+            'chunk_size': effectiveChunkSize,
+            'created_at_ms': DateTime.now().millisecondsSinceEpoch,
+            'presigned_parts': {
+              for (final e in presignedList.entries) e.key.toString(): e.value,
+            },
+            'etags': {
+              for (final e in etagByPart.entries) e.key.toString(): e.value,
+            },
+            'completed_parts': completedPartSet.toList(),
+          }),
+          flush: true,
+        );
+      } catch (_) {}
+    }
+
+    await saveCheckpoint();
+
+    final r2Dio = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 15),
+        sendTimeout: const Duration(minutes: 10),
+        receiveTimeout: const Duration(minutes: 3),
+      ),
+    );
+
+    void emitProgress() {
+      final totalSent = sentByPart.fold<int>(0, (a, b) => a + b);
+      final frac = totalBytes > 0 ? (totalSent / totalBytes).clamp(0.0, 1.0) : 1.0;
+      final overall = (baseProgress + frac * progressSpan).clamp(0.0, 1.0);
+      final sentMb = (totalSent / (1024 * 1024)).toStringAsFixed(1);
+      final totalMb = (totalBytes / (1024 * 1024)).toStringAsFixed(1);
+      _setState(
+        clipId,
+        ClipUploadState(
+          phase: ClipUploadPhase.uploading,
+          progress: overall,
+          statusText:
+              'Mengunggah ${(overall * 100).round()}% ($sentMb / $totalMb MB)',
+        ),
+      );
+    }
+
+    var nextPart = 1;
+    Future<void> worker() async {
+      final workerRaf = await source.open();
+      try {
+        while (true) {
+          final partNumber = nextPart;
+          if (partNumber > totalParts) return;
+          nextPart++;
+          if (completedPartSet.contains(partNumber)) continue;
+
+          final offset = (partNumber - 1) * effectiveChunkSize;
+          final bytesToRead = min(effectiveChunkSize, totalBytes - offset);
+          await workerRaf.setPosition(offset);
+          final chunkBytes = await workerRaf.read(bytesToRead);
+
+          var attempt = 0;
+          while (true) {
+            attempt++;
+            try {
+              if (driver == 'r2_multipart') {
+                final url = presignedList[partNumber]!;
+                final putRes = await r2Dio.put<dynamic>(
+                  url,
+                  data: Stream.fromIterable([chunkBytes]),
+                  options: Options(
+                    headers: {
+                      'Content-Length': chunkBytes.length,
+                      'Content-Type': 'video/mp4',
+                    },
+                  ),
+                  onSendProgress: (sent, _) {
+                    sentByPart[partNumber - 1] = sent.clamp(
+                      0,
+                      chunkBytes.length,
+                    );
+                    emitProgress();
+                  },
+                );
+                final etag = putRes.headers.value('etag') ??
+                    putRes.headers.value('ETag') ??
+                    '';
+                etagByPart[partNumber] = etag;
+              } else {
+                await client.post<dynamic>(
+                  '/mobile/uploads/$sessionId/part',
+                  data: FormData.fromMap({
+                    'part_number': partNumber,
+                    'chunk': MultipartFile.fromBytes(
+                      chunkBytes,
+                      filename: 'part_$partNumber.part',
+                    ),
+                  }),
+                  onSendProgress: (sent, total) {
+                    if (total <= 0) return;
+                    final scaled = ((sent / total) * chunkBytes.length).round();
+                    sentByPart[partNumber - 1] = scaled.clamp(
+                      0,
+                      chunkBytes.length,
+                    );
+                    emitProgress();
+                  },
+                );
+              }
+              sentByPart[partNumber - 1] = chunkBytes.length;
+              completedPartSet.add(partNumber);
+              emitProgress();
+              await saveCheckpoint();
+              break;
+            } on DioException catch (e) {
+              final status = e.response?.statusCode;
+              if (status == 401 || status == 422 || attempt >= 3) rethrow;
+              await Future<void>.delayed(Duration(seconds: attempt));
+            }
+          }
+        }
+      } finally {
+        await workerRaf.close();
+      }
+    }
+
+    await Future.wait([
+      for (var i = 0; i < min(workersCount, totalParts); i++) worker(),
+    ]);
+
+    final completedParts = driver == 'r2_multipart'
+        ? [
+            for (var p = 1; p <= totalParts; p++)
+              {'part': p, 'etag': etagByPart[p] ?? ''},
+          ]
+        : const <Map<String, dynamic>>[];
+
+    return _ParallelUploadResult(sessionId: sessionId, parts: completedParts);
   }
 
   Future<String> _uploadFileInChunks(
@@ -515,4 +829,11 @@ class UploadQueueManager {
     }
     return uploadId;
   }
+}
+
+class _ParallelUploadResult {
+  const _ParallelUploadResult({required this.sessionId, required this.parts});
+
+  final String sessionId;
+  final List<Map<String, dynamic>> parts;
 }

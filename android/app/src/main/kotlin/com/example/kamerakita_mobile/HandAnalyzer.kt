@@ -6,6 +6,7 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.vision.core.ImageProcessingOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 
@@ -84,13 +85,22 @@ class HandAnalyzer(context: Context, private val onHandCount: (Int) -> Unit) : I
         if (isRecording) {
             framesReceived++
         }
-        
+
+        val landmarker = handLandmarker
+        if (landmarker == null) {
+            imageProxy.close()
+            return
+        }
+
         val startTime = SystemClock.uptimeMillis()
         try {
             val bitmap = imageProxy.toBitmap()
             val mpImage = BitmapImageBuilder(bitmap).build()
-            handLandmarker?.detectAsync(mpImage, startTime)
-            
+            val processingOptions = ImageProcessingOptions.builder()
+                .setRotationDegrees(imageProxy.imageInfo.rotationDegrees)
+                .build()
+            landmarker.detectAsync(mpImage, processingOptions, startTime)
+
             if (isRecording) {
                 analysisLatencySumMs += (SystemClock.uptimeMillis() - startTime)
             }

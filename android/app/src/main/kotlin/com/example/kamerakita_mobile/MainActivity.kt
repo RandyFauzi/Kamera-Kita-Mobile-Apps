@@ -38,9 +38,12 @@ import kotlinx.coroutines.withContext
 class MainActivity : FlutterActivity() {
     private val METHOD_CHANNEL = "kamerakita.ai/camera_sensor"
     private val ORIENTATION_CHANNEL = "kamerakita.ai/orientation"
+    private val PERCEPTION_CHANNEL = "kamerakita.ai/perception"
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var orientationEventSink: EventChannel.EventSink? = null
+    private var perceptionEventSink: EventChannel.EventSink? = null
+    private var lastReportedHandCount: Int = -1
     private lateinit var cameraManager: CameraManager
     private lateinit var sensorRecorder: SensorRecorder
     private lateinit var orientationManager: OrientationManager
@@ -191,7 +194,14 @@ class MainActivity : FlutterActivity() {
         sensorRecorder = SensorRecorder(this)
         
         handAnalyzer = HandAnalyzer(this) { count ->
-            // In future, stream hand count to flutter if needed
+            if (count != lastReportedHandCount) {
+                lastReportedHandCount = count
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        perceptionEventSink?.success(mapOf("hands" to count))
+                    }
+                }
+            }
         }
         
         cameraManager = CameraManager(this, this, handAnalyzer)
@@ -236,6 +246,20 @@ class MainActivity : FlutterActivity() {
                 }
                 override fun onCancel(arguments: Any?) {
                     orientationEventSink = null
+                }
+            }
+        )
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, PERCEPTION_CHANNEL).setStreamHandler(
+            object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    perceptionEventSink = events
+                    if (lastReportedHandCount >= 0) {
+                        perceptionEventSink?.success(mapOf("hands" to lastReportedHandCount))
+                    }
+                }
+                override fun onCancel(arguments: Any?) {
+                    perceptionEventSink = null
                 }
             }
         )

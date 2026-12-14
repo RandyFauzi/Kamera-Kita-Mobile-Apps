@@ -3,6 +3,7 @@
 use App\Http\Controllers\MobileAuthController;
 use App\Http\Controllers\MobilePreferenceController;
 use App\Http\Controllers\MobileSupportController;
+use App\Http\Controllers\MobileUploadController;
 use App\Http\Controllers\SkilledTradeClipController;
 use App\Http\Controllers\SkilledTradeTaskController;
 use Illuminate\Support\Facades\Route;
@@ -16,6 +17,9 @@ Route::prefix('mobile')->group(function (): void {
         Route::get('me', [MobileAuthController::class, 'me']);
         Route::patch('me', [MobileAuthController::class, 'updateMe']);
         Route::post('logout', [MobileAuthController::class, 'logout']);
+        Route::post('uploads/init', [MobileUploadController::class, 'init']);
+        Route::post('uploads/{session}/part', [MobileUploadController::class, 'uploadPart'])->whereUuid('session');
+        Route::post('uploads/{session}/complete', [MobileUploadController::class, 'complete'])->whereUuid('session');
         Route::get('skilled-trade/clips', [SkilledTradeClipController::class, 'index']);
         Route::post('skilled-trade/clips', [SkilledTradeClipController::class, 'store']);
         Route::post('skilled-trade/clips/narrated', [SkilledTradeClipController::class, 'store'])->name('mobile.clips.narrated');

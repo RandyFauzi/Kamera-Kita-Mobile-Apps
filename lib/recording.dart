@@ -462,12 +462,18 @@ class RecordingButton extends StatelessWidget {
 
 class _RecordTabState extends State<RecordTab> {
   static const orientation = EventChannel('kamerakita.ai/orientation');
+  static const perception = EventChannel('kamerakita.ai/perception');
   StreamSubscription<dynamic>? subscription;
+  StreamSubscription<dynamic>? _perceptionSub;
+  Timer? _handDebounce;
   Map<String, dynamic> imu = {};
   Timer? monitor;
   bool polling = false;
   bool get sensorsReady =>
       imu['accelerometer'] == true && imu['gyroscope'] == true;
+
+  bool handTrackingAvailable = false;
+  int? _stableHandCount;
 
   Future<void> refreshImu() async {
     if (polling) return;
@@ -502,6 +508,7 @@ class _RecordTabState extends State<RecordTab> {
     wideLabel = (caps['wide_label'] as String?) ?? '0.5x';
     wideMode = (caps['wide_mode'] as String?) ?? 'none';
     currentZoom = (caps['current_zoom'] as num?)?.toDouble() ?? 1.0;
+    handTrackingAvailable = caps['hand_tracking_available'] == true;
   }
 
   Future<void> _switchLens(bool wide) async {
@@ -542,10 +549,42 @@ class _RecordTabState extends State<RecordTab> {
         if (mounted) setState(() => cameraError = e.toString());
       },
     );
+    _perceptionSub = perception.receiveBroadcastStream().listen(
+      _onPerceptionEvent,
+      onError: (Object _) {},
+    );
+  }
+
+  void _onPerceptionEvent(dynamic event) {
+    if (!mounted || event is! Map) return;
+    final count = (event['hands'] as num?)?.toInt();
+    if (count == null) return;
+
+    if (count >= 2) {
+      _handDebounce?.cancel();
+      if (_stableHandCount != count) {
+        setState(() => _stableHandCount = count);
+      }
+      return;
+    }
+
+    _handDebounce?.cancel();
+    _handDebounce = Timer(const Duration(milliseconds: 1200), () {
+      if (!mounted) return;
+      final wasWarning = _stableHandCount != null && _stableHandCount! < 2;
+      if (_stableHandCount != count) {
+        setState(() => _stableHandCount = count);
+        if (recording && !wasWarning) {
+          HapticFeedback.mediumImpact();
+        }
+      }
+    });
   }
 
   @override
   void dispose() {
+    _handDebounce?.cancel();
+    _perceptionSub?.cancel();
     monitor?.cancel();
     subscription?.cancel();
     super.dispose();
@@ -659,6 +698,61 @@ class _RecordTabState extends State<RecordTab> {
             selected: !isWide,
             enabled: !busy && !(recording && wideMode == 'physical'),
             onTap: () => _switchLens(false),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHandFramingBanner() {
+    if (!ready || !handTrackingAvailable || _stableHandCount == null) {
+      return const SizedBox.shrink();
+    }
+    final count = _stableHandCount!;
+    final (bg, border, icon, text) = switch (count) {
+      0 => (
+        const Color(0xD9991B1B),
+        Colors.redAccent,
+        Icons.pan_tool_alt_outlined,
+        'Tangan tidak terlihat · Silakan masukkan tangan ke dalam frame',
+      ),
+      1 => (
+        const Color(0xD992400E),
+        Colors.amberAccent,
+        Icons.front_hand_outlined,
+        '1 tangan terdeteksi · Pastikan kedua tangan terlihat',
+      ),
+      _ => (
+        const Color(0xB3065F46),
+        Colors.tealAccent,
+        Icons.check_circle_outline_rounded,
+        'Kedua tangan terlihat',
+      ),
+    };
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 200),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: border.withValues(alpha: 0.7)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 15, color: Colors.white),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
           ),
         ],
       ),
@@ -781,6 +875,18 @@ class _RecordTabState extends State<RecordTab> {
                             ),
                           ),
                           Align(
+                            alignment: Alignment.bottomCenter,
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(
+                                16,
+                                0,
+                                148,
+                                12,
+                              ),
+                              child: _buildHandFramingBanner(),
+                            ),
+                          ),
+                          Align(
                             alignment: Alignment.centerRight,
                             child: Padding(
                               padding: const EdgeInsets.only(right: 14),
@@ -877,6 +983,13 @@ class _RecordTabState extends State<RecordTab> {
                                     ),
                                   ],
                                 ),
+                              ),
+                              const SizedBox(height: 8),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
+                                child: _buildHandFramingBanner(),
                               ),
                             ],
                           ),

@@ -3,11 +3,13 @@
 namespace App\Http\Controllers;
 
 use App\Models\Clip;
+use App\Models\ClipAsset;
 use App\Models\QcReview;
 use App\Models\User;
 use App\Services\AdminAudit;
 use App\Services\ClipArchive;
 use App\Services\ImuCsv;
+use App\Services\R2StorageService;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -187,16 +189,24 @@ class AdminClipController extends Controller
             }
         }
         $consents = $archive->consentNames($base, $revision->hash);
-        $hasImu = $archive->file($base, 'source/imu.csv') !== null;
-        $hasManifest = $archive->file($base, 'source/manifest.json') !== null;
-        $hasOriginal = $archive->file($base, 'source/video.mp4') !== null;
+        $hasImu = $archive->file($base, 'source/imu.csv') !== null
+            || ClipAsset::query()->where('clip_revision_id', $revision->id)->where('asset_type', 'imu_csv')->exists();
+        $hasManifest = $archive->file($base, 'source/manifest.json') !== null
+            || ClipAsset::query()->where('clip_revision_id', $revision->id)->where('asset_type', 'manifest_json')->exists();
+        $hasOriginal = $archive->file($base, 'source/video.mp4') !== null
+            || ClipAsset::query()->where('clip_revision_id', $revision->id)->where('asset_type', 'video')->exists();
         $hasSelectedVideo = $hasOriginal;
         if ($revision->narrated) {
-            try {
-                $narration = $archive->narration($base, $revision->hash);
-                $hasSelectedVideo = $narration !== null && $archive->file($base, $narration) !== null;
-            } catch (JsonException|RuntimeException) {
-                $hasSelectedVideo = false;
+            $hasR2Narration = ClipAsset::query()->where('clip_revision_id', $revision->id)->where('asset_type', 'narration_video')->exists();
+            if ($hasR2Narration) {
+                $hasSelectedVideo = true;
+            } else {
+                try {
+                    $narration = $archive->narration($base, $revision->hash);
+                    $hasSelectedVideo = $narration !== null && $archive->file($base, $narration) !== null;
+                } catch (JsonException|RuntimeException) {
+                    $hasSelectedVideo = false;
+                }
             }
         }
         $latest = $history->currentPage() === 1 ? $history->first() : $revision->latestReview()->first();
@@ -207,11 +217,29 @@ class AdminClipController extends Controller
         ));
     }
 
-    public function artifact(Clip $clip, string $hash, string $artifact, ClipArchive $archive): BinaryFileResponse
+    public function artifact(Clip $clip, string $hash, string $artifact, ClipArchive $archive, R2StorageService $r2): \Symfony\Component\HttpFoundation\Response
     {
         Gate::authorize('download', $clip);
-        $clip->revisions()->where('hash', $hash)->firstOrFail();
+        $revision = $clip->revisions()->where('hash', $hash)->firstOrFail();
         $base = $archive->base($clip->user_id, $clip->uuid);
+
+        $assetType = match ($artifact) {
+            'original' => 'video',
+            'narration' => 'narration_video',
+            'imu' => 'imu_csv',
+            'manifest' => 'manifest_json',
+            default => null,
+        };
+        if ($assetType !== null) {
+            $r2Asset = ClipAsset::query()
+                ->where('clip_revision_id', $revision->id)
+                ->where('asset_type', $assetType)
+                ->where('storage_disk', 'r2')
+                ->first();
+            if ($r2Asset !== null && $r2->isConfigured()) {
+                return redirect()->away($r2->presignGetObject($r2Asset->object_key, 900));
+            }
+        }
 
         try {
             $relative = match ($artifact) {
