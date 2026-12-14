@@ -141,17 +141,89 @@ class AdminClipController extends Controller
         return redirect()->route('admin.clips')->with('status', "$updated rekaman berhasil diperbarui keputusan QC-nya.");
     }
 
-    public function export(Request $request): StreamedResponse
+    public function export(Request $request, R2StorageService $r2): StreamedResponse
     {
         Gate::authorize('viewAny', Clip::class);
         $filters = $this->validateFilters($request);
+        $format = $request->query('format') === 'json' ? 'json' : 'csv';
         $rows = $this->filteredClips($filters)->get();
-        $filename = 'laporan-rekaman-'.now('Asia/Makassar')->format('Ymd-His').'.csv';
 
-        return response()->streamDownload(function () use ($rows): void {
+        $revisionIds = $rows->pluck('revision_id')->filter()->unique()->values()->all();
+        $assetsByRevision = $revisionIds === []
+            ? collect()
+            : ClipAsset::query()->whereIn('clip_revision_id', $revisionIds)->get()->groupBy('clip_revision_id');
+
+        $r2Ready = $r2->isConfigured();
+        $stamp = now('Asia/Makassar')->format('Ymd-His');
+
+        if ($format === 'json') {
+            $filename = "dataset-rekaman-{$stamp}.json";
+
+            return response()->streamDownload(function () use ($rows, $assetsByRevision, $r2, $r2Ready): void {
+                $items = [];
+                foreach ($rows as $clip) {
+                    $assets = $assetsByRevision->get($clip->revision_id, collect());
+                    $video = $assets->firstWhere('asset_type', 'video');
+                    $assetList = [];
+                    foreach ($assets as $asset) {
+                        $entry = [
+                            'asset_type' => $asset->asset_type,
+                            'storage_disk' => $asset->storage_disk,
+                            'object_key' => $asset->object_key,
+                            'size_bytes' => $asset->size_bytes,
+                            'sha256' => $asset->sha256,
+                        ];
+                        if ($r2Ready && $asset->storage_disk === 'r2') {
+                            $entry['presigned_url'] = $r2->presignGetObject($asset->object_key, 3600);
+                        }
+                        $assetList[] = $entry;
+                    }
+                    $items[] = [
+                        'clip_uuid' => $clip->uuid,
+                        'revision_hash' => $clip->active_hash,
+                        'task_name' => $clip->task_name,
+                        'contributor' => [
+                            'id' => $clip->user_id,
+                            'name' => $clip->owner->name ?? '',
+                            'email' => $clip->owner->email ?? '',
+                        ],
+                        'narrated' => (bool) $clip->narrated,
+                        'qc_status' => $clip->qc_status,
+                        'imu_status' => $clip->imu_status,
+                        'synthetic' => (bool) $clip->synthetic,
+                        'duration_seconds' => $video?->duration_seconds,
+                        'resolution' => $video?->resolution,
+                        'fps' => $video?->fps,
+                        'video_size_bytes' => $video?->size_bytes,
+                        'received_at_wita' => $clip->received_at->setTimezone('Asia/Makassar')->format('Y-m-d H:i:s'),
+                        'assets' => $assetList,
+                    ];
+                }
+                echo json_encode([
+                    'generated_at' => now('Asia/Makassar')->toIso8601String(),
+                    'total' => count($items),
+                    'clips' => $items,
+                ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            }, $filename, [
+                'Content-Type' => 'application/json; charset=UTF-8',
+                'Cache-Control' => 'private, no-store',
+            ]);
+        }
+
+        $filename = "laporan-rekaman-{$stamp}.csv";
+
+        return response()->streamDownload(function () use ($rows, $assetsByRevision): void {
             $out = fopen('php://output', 'wb');
-            fputcsv($out, ['UUID Klip', 'Tugas', 'Kontributor', 'Email', 'Versi', 'Status QC', 'Status IMU', 'Data Tes', 'Masuk (WITA)']);
+            fputcsv($out, [
+                'UUID Klip', 'Tugas', 'Kontributor', 'Email', 'Versi',
+                'Status QC', 'Status IMU', 'Data Tes', 'Masuk (WITA)',
+                'Durasi (dtk)', 'Resolusi', 'FPS', 'Ukuran Video (bytes)',
+                'R2 Video Key', 'R2 IMU Key',
+            ]);
             foreach ($rows as $clip) {
+                $assets = $assetsByRevision->get($clip->revision_id, collect());
+                $video = $assets->firstWhere('asset_type', 'video');
+                $imu = $assets->firstWhere('asset_type', 'imu_csv');
                 fputcsv($out, [
                     $clip->uuid,
                     $this->safeCsvCell($clip->task_name),
@@ -162,6 +234,12 @@ class AdminClipController extends Controller
                     ImuCsv::LABELS[$clip->imu_status] ?? $clip->imu_status,
                     $clip->synthetic ? 'Ya' : 'Tidak',
                     $clip->received_at->setTimezone('Asia/Makassar')->format('Y-m-d H:i:s'),
+                    $video?->duration_seconds ?? '',
+                    $video?->resolution ?? '',
+                    $video?->fps ?? '',
+                    $video?->size_bytes ?? '',
+                    $video?->object_key ?? '',
+                    $imu?->object_key ?? '',
                 ]);
             }
             fclose($out);
@@ -265,7 +343,7 @@ class AdminClipController extends Controller
         return response()->download($file, basename($relative), $headers + ['Content-Type' => 'application/octet-stream']);
     }
 
-    public function bundle(Clip $clip, string $hash, ClipArchive $archive): BinaryFileResponse
+    public function bundle(Clip $clip, string $hash, ClipArchive $archive, R2StorageService $r2): BinaryFileResponse
     {
         Gate::authorize('download', $clip);
         $revision = $clip->revisions()->where('hash', $hash)->firstOrFail();
@@ -313,6 +391,30 @@ class AdminClipController extends Controller
                 $added++;
             }
         }
+
+        $r2Assets = ClipAsset::query()
+            ->where('clip_revision_id', $revision->id)
+            ->where('storage_disk', 'r2')
+            ->get();
+        if ($r2Assets->isNotEmpty()) {
+            $r2Ready = $r2->isConfigured();
+            $manifestPayload = [
+                'clip_uuid' => $clip->uuid,
+                'revision_hash' => $hash,
+                'note' => 'Aset video & sensor disimpan di Cloudflare R2 agar tidak membebani server web.',
+                'assets' => $r2Assets->map(fn (ClipAsset $asset): array => [
+                    'asset_type' => $asset->asset_type,
+                    'object_key' => $asset->object_key,
+                    'size_bytes' => $asset->size_bytes,
+                    'sha256' => $asset->sha256,
+                    'download_url' => $r2Ready ? $r2->presignGetObject($asset->object_key, 3600) : null,
+                ])->values()->all(),
+            ];
+            if ($zip->addFromString('r2_assets.json', json_encode($manifestPayload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))) {
+                $added++;
+            }
+        }
+
         $zip->close();
 
         if ($added === 0) {
@@ -439,7 +541,7 @@ class AdminClipController extends Controller
             })
             ->leftJoinSub($latestReviews, 'latest_reviews', 'latest_reviews.clip_revision_id', '=', 'clip_revisions.id')
             ->leftJoin('qc_reviews', 'qc_reviews.id', '=', 'latest_reviews.latest_id')
-            ->select('clips.*', 'clip_revisions.task_name', 'clip_revisions.imu_status', 'clip_revisions.narrated')
+            ->select('clips.*', 'clip_revisions.id as revision_id', 'clip_revisions.task_name', 'clip_revisions.imu_status', 'clip_revisions.narrated')
             ->selectRaw("coalesce(qc_reviews.decision, 'pending') as qc_status");
     }
 }
