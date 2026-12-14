@@ -237,13 +237,36 @@ class RecordingHistory extends StatelessWidget {
                                     ),
                                   ),
                                   const SizedBox(height: 6),
-                                  Text(
-                                    up.statusText ?? 'Mengunggah…',
-                                    style: const TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: brandBlue,
-                                    ),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          up.statusText ?? 'Mengunggah…',
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: brandBlue,
+                                          ),
+                                        ),
+                                      ),
+                                      TextButton(
+                                        style: TextButton.styleFrom(
+                                          visualDensity: VisualDensity.compact,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 2,
+                                          ),
+                                          minimumSize: Size.zero,
+                                          tapTargetSize:
+                                              MaterialTapTargetSize.shrinkWrap,
+                                          foregroundColor: const Color(0xFFB91C1C),
+                                        ),
+                                        onPressed: () => UploadQueueManager
+                                            .instance
+                                            .cancelUpload(id),
+                                        child: const Text('Batalkan'),
+                                      ),
+                                    ],
                                   ),
                                 ] else if (up.phase ==
                                     ClipUploadPhase.failed) ...[

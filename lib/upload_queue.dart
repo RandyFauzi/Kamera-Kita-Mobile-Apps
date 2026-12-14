@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -130,6 +131,14 @@ class UploadQueueManager {
       ValueNotifier<Map<String, ClipUploadState>>({});
 
   final ValueNotifier<int> completedRevision = ValueNotifier<int>(0);
+  final Map<String, CancelToken> _activeCancelTokens = {};
+
+  void cancelUpload(String clipId) {
+    final token = _activeCancelTokens[clipId];
+    if (token != null && !token.isCancelled) {
+      token.cancel('Dibatalkan oleh pengguna');
+    }
+  }
 
   ClipUploadState stateFor(String clipId) =>
       statesNotifier.value[clipId] ?? const ClipUploadState();
@@ -140,10 +149,25 @@ class UploadQueueManager {
 
   static String formatDioError(Object error) {
     if (error is DioException) {
+      if (error.type == DioExceptionType.cancel) {
+        return 'Unggahan dibatalkan. Tekan Coba Lagi untuk melanjutkan dari checkpoint.';
+      }
       final status = error.response?.statusCode;
       final data = error.response?.data;
       if (status == 401) {
         return 'Sesi login berakhir (401). Silakan masuk kembali.';
+      }
+      if (status == 413) {
+        return 'Ukuran berkas melebihi batas server (413).';
+      }
+      if (status == 403 || status == 400) {
+        if (data is String && data.contains('<Message>')) {
+          final match = RegExp(r'<Message>(.*?)</Message>').firstMatch(data);
+          if (match != null) {
+            return 'Penyimpanan R2 menolak ($status): ${match.group(1)}';
+          }
+        }
+        return 'Akses unggah ditolak ($status). Tekan Coba Lagi untuk sesi baru.';
       }
       if (status == 422 && data is Map && data['message'] is String) {
         return 'Data klip ditolak server: ${data['message']}';
@@ -196,6 +220,9 @@ class UploadQueueManager {
       await tmp.writeAsString(jsonEncode(next), flush: true);
       await tmp.rename(file('review.json').path);
     }
+
+    final cancelToken = CancelToken();
+    _activeCancelTokens[clipId] = cancelToken;
 
     _setState(
       clipId,
@@ -315,6 +342,7 @@ class UploadQueueManager {
           File(videoPath),
           'video',
           checkpointFile: file('upload_checkpoint_video.json'),
+          cancelToken: cancelToken,
           baseProgress: 0.0,
           progressSpan: activeVersion == null ? 0.90 : 0.75,
         );
@@ -326,6 +354,7 @@ class UploadQueueManager {
             file('narration/$activeVersion.mp4'),
             'narration_video',
             checkpointFile: file('upload_checkpoint_narration.json'),
+            cancelToken: cancelToken,
             baseProgress: 0.75,
             progressSpan: 0.15,
           );
@@ -340,6 +369,7 @@ class UploadQueueManager {
         );
         response = await client.post<dynamic>(
           '/mobile/uploads/${videoResult.sessionId}/complete',
+          cancelToken: cancelToken,
           data: FormData.fromMap({
             'clip_id': clipId,
             'metadata': metadataJson,
@@ -508,9 +538,20 @@ class UploadQueueManager {
       );
       return false;
     } finally {
+      _activeCancelTokens.remove(clipId);
       await _channel
           .invokeMethod<void>('cleanupUploadFiles', {'id': clipId})
           .catchError((Object _) {});
+    }
+  }
+
+  static Stream<Uint8List> _sliceBytes(
+    Uint8List bytes, [
+    int sliceSize = 65536,
+  ]) async* {
+    for (var offset = 0; offset < bytes.length; offset += sliceSize) {
+      final end = min(offset + sliceSize, bytes.length);
+      yield Uint8List.sublistView(bytes, offset, end);
     }
   }
 
@@ -520,6 +561,7 @@ class UploadQueueManager {
     File source,
     String assetType, {
     required File checkpointFile,
+    required CancelToken cancelToken,
     required double baseProgress,
     required double progressSpan,
   }) async {
@@ -573,6 +615,7 @@ class UploadQueueManager {
     if (sessionId == null || driver == null) {
       final initRes = await client.post<dynamic>(
         '/mobile/uploads/init',
+        cancelToken: cancelToken,
         data: {
           'clip_id': clipId,
           'asset_type': assetType,
@@ -607,26 +650,32 @@ class UploadQueueManager {
       }
     }
 
-    Future<void> saveCheckpoint() async {
-      try {
-        await checkpointFile.writeAsString(
-          jsonEncode({
-            'session_id': sessionId,
-            'driver': driver,
-            'total_bytes': totalBytes,
-            'chunk_size': effectiveChunkSize,
-            'created_at_ms': DateTime.now().millisecondsSinceEpoch,
-            'presigned_parts': {
-              for (final e in presignedList.entries) e.key.toString(): e.value,
-            },
-            'etags': {
-              for (final e in etagByPart.entries) e.key.toString(): e.value,
-            },
-            'completed_parts': completedPartSet.toList(),
-          }),
-          flush: true,
-        );
-      } catch (_) {}
+    var checkpointWriteChain = Future<void>.value();
+    Future<void> saveCheckpoint() {
+      checkpointWriteChain = checkpointWriteChain.then((_) async {
+        try {
+          final tmp = File('${checkpointFile.path}.tmp');
+          await tmp.writeAsString(
+            jsonEncode({
+              'session_id': sessionId,
+              'driver': driver,
+              'total_bytes': totalBytes,
+              'chunk_size': effectiveChunkSize,
+              'created_at_ms': DateTime.now().millisecondsSinceEpoch,
+              'presigned_parts': {
+                for (final e in presignedList.entries) e.key.toString(): e.value,
+              },
+              'etags': {
+                for (final e in etagByPart.entries) e.key.toString(): e.value,
+              },
+              'completed_parts': completedPartSet.toList(),
+            }),
+            flush: true,
+          );
+          await tmp.rename(checkpointFile.path);
+        } catch (_) {}
+      });
+      return checkpointWriteChain;
     }
 
     await saveCheckpoint();
@@ -634,10 +683,13 @@ class UploadQueueManager {
     final r2Dio = Dio(
       BaseOptions(
         connectTimeout: const Duration(seconds: 15),
-        sendTimeout: const Duration(minutes: 10),
-        receiveTimeout: const Duration(minutes: 3),
+        sendTimeout: const Duration(minutes: 3),
+        receiveTimeout: const Duration(minutes: 1),
       ),
     );
+
+    final initialSent = sentByPart.fold<int>(0, (a, b) => a + b);
+    final startedAtMs = DateTime.now().millisecondsSinceEpoch;
 
     void emitProgress() {
       final totalSent = sentByPart.fold<int>(0, (a, b) => a + b);
@@ -645,22 +697,37 @@ class UploadQueueManager {
       final overall = (baseProgress + frac * progressSpan).clamp(0.0, 1.0);
       final sentMb = (totalSent / (1024 * 1024)).toStringAsFixed(1);
       final totalMb = (totalBytes / (1024 * 1024)).toStringAsFixed(1);
+      final elapsedSec =
+          (DateTime.now().millisecondsSinceEpoch - startedAtMs) / 1000.0;
+      final deltaBytes = max(0, totalSent - initialSent);
+      final speedMb =
+          elapsedSec >= 1.0 ? (deltaBytes / (1024 * 1024)) / elapsedSec : 0.0;
+      final speedSuffix =
+          speedMb >= 0.05 ? ' · ${speedMb.toStringAsFixed(1)} MB/s' : '';
       _setState(
         clipId,
         ClipUploadState(
           phase: ClipUploadPhase.uploading,
           progress: overall,
           statusText:
-              'Mengunggah ${(overall * 100).round()}% ($sentMb / $totalMb MB)',
+              'Mengunggah ${(overall * 100).round()}% ($sentMb / $totalMb MB$speedSuffix)',
         ),
       );
     }
+
+    emitProgress();
 
     var nextPart = 1;
     Future<void> worker() async {
       final workerRaf = await source.open();
       try {
         while (true) {
+          if (cancelToken.isCancelled) {
+            throw DioException.requestCancelled(
+              requestOptions: RequestOptions(path: '/mobile/uploads'),
+              reason: cancelToken.cancelError?.error,
+            );
+          }
           final partNumber = nextPart;
           if (partNumber > totalParts) return;
           nextPart++;
@@ -674,12 +741,35 @@ class UploadQueueManager {
           var attempt = 0;
           while (true) {
             attempt++;
+            final partToken = CancelToken();
+            cancelToken.whenCancel.then((err) {
+              if (!partToken.isCancelled) {
+                partToken.cancel(err.error);
+              }
+            });
+            var lastProgressMs = DateTime.now().millisecondsSinceEpoch;
+            var stalled = false;
+            final watchdog = Timer.periodic(const Duration(seconds: 5), (t) {
+              if (DateTime.now().millisecondsSinceEpoch - lastProgressMs >
+                  35000) {
+                stalled = true;
+                if (!partToken.isCancelled) {
+                  partToken.cancel('Part $partNumber stalled');
+                }
+                t.cancel();
+              }
+            });
+
             try {
               if (driver == 'r2_multipart') {
-                final url = presignedList[partNumber]!;
+                final url = presignedList[partNumber];
+                if (url == null || url.isEmpty) {
+                  throw StateError('Presigned URL part $partNumber tidak tersedia.');
+                }
                 final putRes = await r2Dio.put<dynamic>(
                   url,
-                  data: Stream.fromIterable([chunkBytes]),
+                  cancelToken: partToken,
+                  data: _sliceBytes(chunkBytes),
                   options: Options(
                     headers: {
                       'Content-Length': chunkBytes.length,
@@ -687,6 +777,7 @@ class UploadQueueManager {
                     },
                   ),
                   onSendProgress: (sent, _) {
+                    lastProgressMs = DateTime.now().millisecondsSinceEpoch;
                     sentByPart[partNumber - 1] = sent.clamp(
                       0,
                       chunkBytes.length,
@@ -697,10 +788,14 @@ class UploadQueueManager {
                 final etag = putRes.headers.value('etag') ??
                     putRes.headers.value('ETag') ??
                     '';
+                if (etag.isEmpty) {
+                  throw StateError('R2 tidak mengembalikan ETag untuk part $partNumber.');
+                }
                 etagByPart[partNumber] = etag;
               } else {
                 await client.post<dynamic>(
                   '/mobile/uploads/$sessionId/part',
+                  cancelToken: partToken,
                   data: FormData.fromMap({
                     'part_number': partNumber,
                     'chunk': MultipartFile.fromBytes(
@@ -709,6 +804,7 @@ class UploadQueueManager {
                     ),
                   }),
                   onSendProgress: (sent, total) {
+                    lastProgressMs = DateTime.now().millisecondsSinceEpoch;
                     if (total <= 0) return;
                     final scaled = ((sent / total) * chunkBytes.length).round();
                     sentByPart[partNumber - 1] = scaled.clamp(
@@ -725,9 +821,28 @@ class UploadQueueManager {
               await saveCheckpoint();
               break;
             } on DioException catch (e) {
+              if (cancelToken.isCancelled) rethrow;
               final status = e.response?.statusCode;
-              if (status == 401 || status == 422 || attempt >= 3) rethrow;
+              if (status == 400 || status == 403 || status == 404) {
+                if (await checkpointFile.exists()) {
+                  await checkpointFile.delete().catchError((Object _) => checkpointFile);
+                }
+                rethrow;
+              }
+              if (status == 401 || status == 422 || attempt >= 3) {
+                if (stalled) {
+                  throw DioException.sendTimeout(
+                    timeout: const Duration(seconds: 35),
+                    requestOptions: e.requestOptions,
+                  );
+                }
+                rethrow;
+              }
+              sentByPart[partNumber - 1] = 0;
+              emitProgress();
               await Future<void>.delayed(Duration(seconds: attempt));
+            } finally {
+              watchdog.cancel();
             }
           }
         }
