@@ -219,6 +219,24 @@ class MobileUploadController extends Controller
                 'status' => 'pending_server_review',
             ], JSON_THROW_ON_ERROR));
 
+            $jsonKeys = [
+                'metadata_json' => [
+                    'key' => "clips/{$ownerId}/{$clipUuid}/revisions/{$version}/metadata.json",
+                    'contents' => $metaJson,
+                ],
+                'inspection_json' => [
+                    'key' => "clips/{$ownerId}/{$clipUuid}/revisions/{$version}/inspection.json",
+                    'contents' => $inspJson,
+                ],
+                'review_json' => [
+                    'key' => "clips/{$ownerId}/{$clipUuid}/revisions/{$version}/review.json",
+                    'contents' => $revJson,
+                ],
+            ];
+            foreach ($jsonKeys as $jsonDoc) {
+                $r2->putObject($jsonDoc['key'], $jsonDoc['contents'], 'application/json');
+            }
+
             $sourceHash = $session->expected_sha256 ?: hash('sha256', $session->object_key);
             DB::transaction(function () use (
                 $ownerId,
@@ -233,6 +251,7 @@ class MobileUploadController extends Controller
                 $imuContents,
                 $manifestKey,
                 $manifestSha,
+                $jsonKeys,
                 $request,
             ): void {
                 $clip = Clip::query()->updateOrCreate(
@@ -289,6 +308,17 @@ class MobileUploadController extends Controller
                         'object_key' => $manifestKey,
                         'size_bytes' => $request->file('manifest')->getSize(),
                         'sha256' => $manifestSha,
+                    ]);
+                }
+
+                foreach ($jsonKeys as $assetType => $jsonDoc) {
+                    ClipAsset::query()->create([
+                        'clip_revision_id' => $revision->id,
+                        'asset_type' => $assetType,
+                        'storage_disk' => 'r2',
+                        'object_key' => $jsonDoc['key'],
+                        'size_bytes' => strlen($jsonDoc['contents']),
+                        'sha256' => hash('sha256', $jsonDoc['contents']),
                     ]);
                 }
             });
