@@ -38,9 +38,8 @@ class R2StorageService
     public function createMultipartUpload(string $objectKey, string $contentType = 'video/mp4'): string
     {
         $url = $this->objectUrl($objectKey).'?uploads=';
-        $headers = $this->signRequest('POST', $this->objectPath($objectKey), ['uploads' => ''], '', [
-            'content-type' => $contentType,
-        ]);
+        $headers = $this->signRequest('POST', $this->objectPath($objectKey), ['uploads' => ''], '');
+        $headers['Content-Type'] = $contentType;
 
         $response = Http::withHeaders($headers)->send('POST', $url);
         if (! $response->successful()) {
@@ -85,9 +84,7 @@ class R2StorageService
 
         $query = ['uploadId' => $uploadId];
         $url = $this->objectUrl($objectKey).'?uploadId='.rawurlencode($uploadId);
-        $headers = $this->signRequest('POST', $this->objectPath($objectKey), $query, $body, [
-            'content-type' => 'application/xml',
-        ]);
+        $headers = $this->signRequest('POST', $this->objectPath($objectKey), $query, $body);
 
         $response = Http::withHeaders($headers)->withBody($body, 'application/xml')->post($url);
         if (! $response->successful()) {
@@ -111,9 +108,7 @@ class R2StorageService
     public function putObject(string $objectKey, string $contents, string $contentType = 'application/octet-stream'): void
     {
         $url = $this->objectUrl($objectKey);
-        $headers = $this->signRequest('PUT', $this->objectPath($objectKey), [], $contents, [
-            'content-type' => $contentType,
-        ]);
+        $headers = $this->signRequest('PUT', $this->objectPath($objectKey), [], $contents);
 
         $response = Http::withHeaders($headers)->withBody($contents, $contentType)->put($url);
         if (! $response->successful()) {
