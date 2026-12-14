@@ -13,6 +13,7 @@ import 'glass_bottom_nav.dart';
 import 'language_settings.dart';
 import 'legal_privacy.dart';
 import 'notification_settings.dart';
+import 'onboarding_screen.dart';
 import 'upload_queue.dart';
 
 void main() {
@@ -28,18 +29,28 @@ void main() {
       statusBarIconBrightness: Brightness.dark,
     ),
   );
-  runApp(const KameraKitaApp());
+  runApp(const KameraKitaApp(requireAuth: true));
 }
 
 class KameraKitaApp extends StatelessWidget {
-  const KameraKitaApp({super.key});
+  const KameraKitaApp({super.key, this.requireAuth = false});
+
+  final bool requireAuth;
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'KameraKita AI',
       theme: cameraTheme(),
-      home: const MainScreen(),
+      home: requireAuth
+          ? ValueListenableBuilder<String?>(
+              valueListenable: ApiClient.instance.tokenNotifier,
+              builder: (_, token, _) =>
+                  (token == null || token.isEmpty)
+                      ? const OnboardingScreen()
+                      : const MainScreen(),
+            )
+          : const MainScreen(),
       debugShowCheckedModeBanner: false,
     );
   }

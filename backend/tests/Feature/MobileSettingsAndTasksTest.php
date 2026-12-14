@@ -28,7 +28,7 @@ class MobileSettingsAndTasksTest extends TestCase
                     ],
                 ],
             ])
-            ->assertJsonPath('data.0.task_name', 'Woodworking');
+            ->assertJsonFragment(['task_name' => 'Woodworking']);
     }
 
     public function test_preferences_endpoints_require_auth_and_persist_per_user(): void

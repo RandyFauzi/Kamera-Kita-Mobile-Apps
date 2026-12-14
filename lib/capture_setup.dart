@@ -31,6 +31,9 @@ class _CaptureTasksState extends State<CaptureTasks>
         languageCode: appLanguageNotifier.value.code,
       );
   StreamSubscription<PusherEvent>? _pusherSub;
+  final TextEditingController _searchController = TextEditingController();
+  String _searchQuery = '';
+  String _selectedCategory = 'Semua';
 
   @override
   void initState() {
@@ -46,6 +49,7 @@ class _CaptureTasksState extends State<CaptureTasks>
 
   @override
   void dispose() {
+    _searchController.dispose();
     _pusherSub?.cancel();
     appLanguageNotifier.removeListener(_onLanguageChanged);
     WidgetsBinding.instance.removeObserver(this);
@@ -181,6 +185,24 @@ class _CaptureTasksState extends State<CaptureTasks>
                 }
                 final items =
                     snapshot.data ?? TaskCatalogRepository.fallbackCatalog();
+                final categories = <String>[
+                  'Semua',
+                  for (final t in items) t.category,
+                ].toSet().toList();
+                final activeCategory = categories.contains(_selectedCategory)
+                    ? _selectedCategory
+                    : 'Semua';
+                final q = _searchQuery.trim().toLowerCase();
+                final filteredItems = items.where((t) {
+                  if (activeCategory != 'Semua' &&
+                      t.category != activeCategory) {
+                    return false;
+                  }
+                  if (q.isEmpty) return true;
+                  return t.taskName.toLowerCase().contains(q) ||
+                      t.category.toLowerCase().contains(q) ||
+                      (t.description ?? '').toLowerCase().contains(q);
+                }).toList();
                 return RefreshIndicator(
                   onRefresh: _refreshTasks,
                   child: ListView(
@@ -230,8 +252,140 @@ class _CaptureTasksState extends State<CaptureTasks>
                           ),
                         ],
                       ),
-                      const SizedBox(height: 18),
-                      for (final task in items)
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: _searchController,
+                        onChanged: (value) =>
+                            setState(() => _searchQuery = value),
+                        textInputAction: TextInputAction.search,
+                        decoration: InputDecoration(
+                          hintText: 'Cari tugas atau kategori…',
+                          prefixIcon: const Icon(
+                            Icons.search_rounded,
+                            color: brandMuted,
+                          ),
+                          suffixIcon: _searchQuery.isNotEmpty
+                              ? IconButton(
+                                  icon: const Icon(
+                                    Icons.close_rounded,
+                                    color: brandMuted,
+                                  ),
+                                  onPressed: () {
+                                    _searchController.clear();
+                                    setState(() => _searchQuery = '');
+                                  },
+                                )
+                              : null,
+                          filled: true,
+                          fillColor: Colors.white,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(16),
+                            borderSide: BorderSide(
+                              color: brandLine.withValues(alpha: 0.9),
+                            ),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(16),
+                            borderSide: BorderSide(
+                              color: brandLine.withValues(alpha: 0.9),
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (categories.length > 2) ...[
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          height: 36,
+                          child: ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            itemCount: categories.length,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(width: 8),
+                            itemBuilder: (_, idx) {
+                              final cat = categories[idx];
+                              final selected = cat == activeCategory;
+                              return ChoiceChip(
+                                label: Text(cat),
+                                selected: selected,
+                                showCheckmark: false,
+                                onSelected: (_) => setState(
+                                  () => _selectedCategory = cat,
+                                ),
+                                labelStyle: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: selected ? Colors.white : brandInk,
+                                ),
+                                selectedColor: brandBlue,
+                                backgroundColor: Colors.white,
+                                side: BorderSide(
+                                  color: selected
+                                      ? brandBlue
+                                      : brandLine.withValues(alpha: 0.9),
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 16),
+                      if (filteredItems.isEmpty)
+                        Container(
+                          padding: const EdgeInsets.all(24),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: brandLine.withValues(alpha: 0.8),
+                            ),
+                          ),
+                          child: Column(
+                            children: [
+                              const Icon(
+                                Icons.search_off_rounded,
+                                size: 36,
+                                color: brandMuted,
+                              ),
+                              const SizedBox(height: 10),
+                              const Text(
+                                'Tugas tidak ditemukan',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 15,
+                                  color: brandInk,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              const Text(
+                                'Coba kata kunci lain atau tampilkan semua kategori.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: brandMuted,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              TextButton(
+                                onPressed: () {
+                                  _searchController.clear();
+                                  setState(() {
+                                    _searchQuery = '';
+                                    _selectedCategory = 'Semua';
+                                  });
+                                },
+                                child: const Text('Reset pencarian'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      for (final task in filteredItems)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 14),
                           child: DecoratedBox(

@@ -803,6 +803,9 @@ class SettingsScreen extends StatelessWidget {
                                 content: Text('Berhasil keluar dari akun.'),
                               ),
                             );
+                            Navigator.of(context).popUntil(
+                              (route) => route.isFirst,
+                            );
                           }
                         } else {
                           await Navigator.of(context).push(
