@@ -19,6 +19,9 @@ class HandAnalyzer(context: Context, private val onHandCount: (Int) -> Unit) : I
     private var framesWithHands = 0
     private var analysisLatencySumMs: Long = 0
     private var isRecording = false
+    @Volatile
+    private var lastAnalyzedAtMs: Long = 0L
+    private val minAnalyzeIntervalMs = 250L // ~4 FPS: prevents thermal/OOM overload on long recordings
 
     init {
         try {
@@ -82,6 +85,13 @@ class HandAnalyzer(context: Context, private val onHandCount: (Int) -> Unit) : I
     }
 
     override fun analyze(imageProxy: ImageProxy) {
+        val nowMs = SystemClock.uptimeMillis()
+        if (nowMs - lastAnalyzedAtMs < minAnalyzeIntervalMs) {
+            imageProxy.close()
+            return
+        }
+        lastAnalyzedAtMs = nowMs
+
         if (isRecording) {
             framesReceived++
         }

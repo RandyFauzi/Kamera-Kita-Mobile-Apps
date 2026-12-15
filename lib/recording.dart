@@ -516,6 +516,8 @@ class _RecordTabState extends State<RecordTab> {
   bool recording = false;
   bool busy = false;
   int countdown = 0;
+  int _recordingSeconds = 0;
+  Timer? _recordingTicker;
   String? cameraError;
 
   bool hasWide = false;
@@ -580,6 +582,21 @@ class _RecordTabState extends State<RecordTab> {
 
   void _onPerceptionEvent(dynamic event) {
     if (!mounted || event is! Map) return;
+    if (event['event'] == 'recording_error') {
+      _recordingTicker?.cancel();
+      monitor?.cancel();
+      final msg = event['message']?.toString() ?? 'Perekaman terhenti.';
+      setState(() {
+        recording = false;
+        busy = false;
+        _recordingSeconds = 0;
+        cameraError = msg;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Rekaman terhenti: $msg')),
+      );
+      return;
+    }
     final count = (event['hands'] as num?)?.toInt();
     if (count == null) return;
 
@@ -599,6 +616,9 @@ class _RecordTabState extends State<RecordTab> {
         setState(() => _stableHandCount = count);
         if (recording && !wasWarning) {
           HapticFeedback.mediumImpact();
+          _camera.invokeMethod<void>('playCue', {'type': 'hand_warn'}).catchError(
+            (Object _) {},
+          );
         }
       }
     });
@@ -606,6 +626,7 @@ class _RecordTabState extends State<RecordTab> {
 
   @override
   void dispose() {
+    _recordingTicker?.cancel();
     _handDebounce?.cancel();
     _perceptionSub?.cancel();
     monitor?.cancel();
@@ -636,6 +657,7 @@ class _RecordTabState extends State<RecordTab> {
     setState(() => busy = true);
     try {
       if (stopping) {
+        _recordingTicker?.cancel();
         monitor?.cancel();
         final result = await _camera.invokeMapMethod<String, dynamic>(
           'stopRecording',
@@ -644,6 +666,7 @@ class _RecordTabState extends State<RecordTab> {
           setState(() {
             recording = false;
             busy = false;
+            _recordingSeconds = 0;
           });
           // PopScope updates after rebuilding with the completed state.
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -654,12 +677,22 @@ class _RecordTabState extends State<RecordTab> {
       } else {
         for (var seconds = 3; seconds > 0; seconds--) {
           setState(() => countdown = seconds);
+          _camera.invokeMethod<void>('playCue', {'type': 'tick'}).catchError(
+            (Object _) {},
+          );
           await Future<void>.delayed(const Duration(seconds: 1));
           if (!mounted || !landscape) return;
         }
         setState(() => countdown = 0);
         await _camera.invokeMethod('startRecording', {'metadata': widget.task});
         if (mounted) {
+          _recordingTicker?.cancel();
+          _recordingSeconds = 0;
+          _recordingTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+            if (mounted && recording) {
+              setState(() => _recordingSeconds++);
+            }
+          });
           setState(() => recording = true);
           await refreshImu();
           if (mounted && recording)
@@ -691,7 +724,11 @@ class _RecordTabState extends State<RecordTab> {
     if (cameraError != null) return cameraError!;
     if (countdown > 0) return 'Bersiap merekam dalam $countdown';
     if (busy) return recording ? 'Menyimpan rekaman…' : 'Memulai rekaman…';
-    if (recording) return 'Sedang merekam';
+    if (recording) {
+      final mins = (_recordingSeconds ~/ 60).toString().padLeft(2, '0');
+      final secs = (_recordingSeconds % 60).toString().padLeft(2, '0');
+      return 'Sedang merekam · $mins:$secs';
+    }
     if (!ready) return 'Menyiapkan kamera…';
     return landscape
         ? widget.task['task_name'] as String

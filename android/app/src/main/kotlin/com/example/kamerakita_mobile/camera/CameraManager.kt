@@ -5,6 +5,7 @@ import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
 import android.util.Range
+import android.util.Size
 import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.core.*
@@ -182,6 +183,7 @@ class CameraManager(
                 var imageAnalysis: ImageAnalysis? = null
                 if (handAnalyzer != null) {
                     imageAnalysis = ImageAnalysis.Builder()
+                        .setTargetResolution(Size(480, 360))
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build()
                     imageAnalysis.setAnalyzer(cameraExecutor) { imageProxy ->

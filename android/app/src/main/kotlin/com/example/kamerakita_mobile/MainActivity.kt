@@ -22,6 +22,11 @@ import com.example.kamerakita_mobile.camera.CameraManager
 import com.example.kamerakita_mobile.camera.OrientationManager
 import com.example.kamerakita_mobile.episode.EpisodeManager
 import com.example.kamerakita_mobile.security.EncryptionManager
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.os.PowerManager
+import android.os.StatFs
+import android.view.WindowManager
 import com.example.kamerakita_mobile.security.HashManager
 import com.example.kamerakita_mobile.security.KeystoreManager
 import com.example.kamerakita_mobile.sensors.SensorRecorder
@@ -58,6 +63,77 @@ class MainActivity : FlutterActivity() {
     private var recordingActive = false
     private val recordingsDir get() = File(filesDir, "recordings")
     private var lastFinalization: Pair<Map<String, Any>?, String?>? = null
+    private var recordingWakeLock: PowerManager.WakeLock? = null
+
+    private fun setKeepScreenOn(enabled: Boolean) {
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            if (enabled) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                previewView?.keepScreenOn = true
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                previewView?.keepScreenOn = false
+            }
+        }
+    }
+
+    private fun acquireRecordingWakeLock() {
+        runCatching {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            if (recordingWakeLock == null) {
+                recordingWakeLock = pm.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "kamerakita:recording",
+                ).apply { setReferenceCounted(false) }
+            }
+            if (recordingWakeLock?.isHeld != true) {
+                // Safety cap: 60 minutes max per session.
+                recordingWakeLock?.acquire(60 * 60 * 1000L)
+            }
+        }
+    }
+
+    private fun releaseRecordingWakeLock() {
+        runCatching {
+            if (recordingWakeLock?.isHeld == true) {
+                recordingWakeLock?.release()
+            }
+        }
+    }
+
+    private fun playCue(type: String) {
+        activityScope.launch(Dispatchers.Default) {
+            var tg: ToneGenerator? = null
+            try {
+                tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 95)
+                when (type) {
+                    "tick" -> tg.startTone(ToneGenerator.TONE_PROP_BEEP, 90)
+                    "start" -> {
+                        tg.startTone(ToneGenerator.TONE_PROP_ACK, 180)
+                        kotlinx.coroutines.delay(220)
+                    }
+                    "stop" -> {
+                        tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 160)
+                        kotlinx.coroutines.delay(190)
+                        tg.startTone(ToneGenerator.TONE_PROP_ACK, 240)
+                        kotlinx.coroutines.delay(260)
+                    }
+                    "hand_warn" -> {
+                        tg.startTone(ToneGenerator.TONE_PROP_NACK, 160)
+                        kotlinx.coroutines.delay(180)
+                    }
+                    "error" -> {
+                        tg.startTone(ToneGenerator.TONE_SUP_ERROR, 450)
+                        kotlinx.coroutines.delay(480)
+                    }
+                }
+            } catch (_: Throwable) {
+            } finally {
+                runCatching { tg?.release() }
+            }
+        }
+    }
 
     private fun bindCamera(result: MethodChannel.Result) {
         val view = previewView ?: run {
@@ -174,11 +250,26 @@ class MainActivity : FlutterActivity() {
 
     private fun finishCapture(data: Map<String, Any>?, error: String?) {
         recordingActive = false
+        releaseRecordingWakeLock()
+        if (error != null) {
+            playCue("error")
+        } else {
+            playCue("stop")
+        }
         val pending = pendingStopResult
         pendingStopResult = null
-        if (pending == null) lastFinalization = Pair(data, error)
-        else if (error != null) pending.error("RECORDING", error, null)
-        else pending.success(data)
+        if (pending == null) {
+            lastFinalization = Pair(data, error)
+            if (error != null && !isFinishing && !isDestroyed) {
+                perceptionEventSink?.success(
+                    mapOf("event" to "recording_error", "message" to error),
+                )
+            }
+        } else if (error != null) {
+            pending.error("RECORDING", error, null)
+        } else {
+            pending.success(data)
+        }
     }
 
     
@@ -210,6 +301,7 @@ class MainActivity : FlutterActivity() {
             object : PlatformViewFactory(null) {
                 override fun create(context: Context, viewId: Int, args: Any?): PlatformView {
                     previewView = PreviewView(context).apply {
+                        keepScreenOn = true
                         layoutParams = android.view.ViewGroup.LayoutParams(
                             android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                             android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -217,12 +309,16 @@ class MainActivity : FlutterActivity() {
                         implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                         scaleType = PreviewView.ScaleType.FIT_CENTER
                     }
+                    setKeepScreenOn(true)
                     val view = requireNotNull(previewView)
                     return object : PlatformView {
                         override fun getView(): View = view
                         override fun dispose() {
                             if (previewView === view) {
                                 previewView = null
+                                if (!recordingActive) {
+                                    setKeepScreenOn(false)
+                                }
                                 cameraManager.releasePreview()
                             }
                         }
@@ -599,6 +695,11 @@ class MainActivity : FlutterActivity() {
                 "getOrientation" -> {
                     result.success(orientationManager.currentState)
                 }
+                "playCue" -> {
+                    val cueType = call.argument<String>("type") ?: "tick"
+                    playCue(cueType)
+                    result.success(null)
+                }
                 "startRecording" -> {
                     if (!orientationManager.isLandscape()) {
                         result.error("ORIENTATION_INVALID", "Must record in landscape", null)
@@ -609,8 +710,24 @@ class MainActivity : FlutterActivity() {
                         result.error("BUSY", "Sesi masih aktif.", null)
                         return@setMethodCallHandler
                     }
+                    recordingsDir.mkdirs()
+                    val availableBytes = runCatching {
+                        StatFs(recordingsDir.absolutePath).availableBytes
+                    }.getOrDefault(Long.MAX_VALUE)
+                    if (availableBytes < 300L * 1024L * 1024L) {
+                        playCue("error")
+                        result.error(
+                            "STORAGE_LOW",
+                            "Penyimpanan HP hampir penuh (< 300 MB). Kosongkan ruang terlebih dahulu.",
+                            null,
+                        )
+                        return@setMethodCallHandler
+                    }
+
                     recordingActive = true
                     lastFinalization = null
+                    setKeepScreenOn(true)
+                    acquireRecordingWakeLock()
                     val initialOrientation = orientationManager.currentState
                     val rotation = if (initialOrientation == "LANDSCAPE_LEFT") Surface.ROTATION_90 else Surface.ROTATION_270
                     val sessionId = java.util.UUID.randomUUID().toString()
@@ -628,6 +745,7 @@ class MainActivity : FlutterActivity() {
                         val sessionStartedAtNs = android.os.SystemClock.elapsedRealtimeNanos()
                         cameraManager.startRecording(tempVideo, rotation, {
                             started = true
+                            playCue("start")
                             result.success(null)
                         }) { videoFile, stats, error ->
                             val videoFinalizedAtNs = android.os.SystemClock.elapsedRealtimeNanos()
@@ -702,6 +820,8 @@ class MainActivity : FlutterActivity() {
                         }
                     } catch (e: Exception) {
                         recordingActive = false
+                        releaseRecordingWakeLock()
+                        playCue("error")
                         sensorRecorder.stopRecording()
                         result.error("START", e.message, null)
                     }
@@ -793,6 +913,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        releaseRecordingWakeLock()
+        setKeepScreenOn(false)
         super.onDestroy()
         activityScope.cancel()
         displayManager.unregisterDisplayListener(displayListener)

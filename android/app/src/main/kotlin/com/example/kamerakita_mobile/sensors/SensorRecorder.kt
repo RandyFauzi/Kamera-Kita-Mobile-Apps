@@ -24,6 +24,7 @@ class SensorRecorder(context: Context) : SensorEventListener {
     private var firstTimestampNs: Long = 0
     private var lastTimestampNs: Long = 0
     private val timestamps = mutableListOf<Long>()
+    private val maxJitterSamples = 10_000
 
     var imuStartedAtNs: Long = 0
     var imuStoppedAtNs: Long = 0
@@ -121,9 +122,10 @@ class SensorRecorder(context: Context) : SensorEventListener {
         if (firstTimestampNs == 0L) firstTimestampNs = ts
         lastTimestampNs = ts
         
-        // Downsample timestamps array for memory safety if needed, 
-        // but for short episodes this is fine for exact jitter calculation.
-        timestamps.add(ts)
+        // Cap in-memory timestamps to prevent OOM & slow Main-thread sort on long recordings.
+        if (timestamps.size < maxJitterSamples) {
+            timestamps.add(ts)
+        }
         sampleCount++
         if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) { accelSamples++; lastAccel = ts }
         else { gyroSamples++; lastGyro = ts }
