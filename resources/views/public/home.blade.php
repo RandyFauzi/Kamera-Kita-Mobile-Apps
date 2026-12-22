@@ -65,7 +65,7 @@
 <section class="pub-hero">
     <div class="pub-container">
         <div class="pub-hero-content">
-            <div class="pub-eyebrow">KameraKita Mobile &middot; Pilot 1618</div>
+            <div class="pub-eyebrow">KameraKita.ai</div>
             <h1>Rekam Aktivitas Kerja dengan Standar Terverifikasi</h1>
             <p class="pub-hero-sub">
                 Panduan rekam video dan sensor gerak untuk tugas rumah tangga maupun industri. Praktis diikuti, aman di perangkat, dan siap ditinjau.

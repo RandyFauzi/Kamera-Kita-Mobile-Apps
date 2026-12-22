@@ -38,7 +38,7 @@
 
 <footer class="pub-footer">
     <div class="pub-container pub-footer-inner">
-        <span class="pub-footer-copy">&copy; {{ date('Y') }} KameraKita Mobile &middot; Pilot 1618</span>
+        <span class="pub-footer-copy">&copy; {{ date('Y') }} KameraKita.ai</span>
         <div class="pub-footer-links">
             <a href="mailto:support@kamerakita.com">support@kamerakita.com</a>
             <a href="tel:+6281100001618">+62 811-0000-1618</a>

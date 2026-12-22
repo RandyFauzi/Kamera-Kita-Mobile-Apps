@@ -7,7 +7,7 @@
 <div class="pub-container">
     <section class="pub-about-banner" style="background-image: url('{{ asset('images/about-hero.jpg') }}');">
         <h1>Tentang Kami</h1>
-        <p>KameraKita Mobile &middot; Pilot 1618</p>
+        <p>KameraKita.ai</p>
     </section>
 </div>
 
@@ -89,7 +89,7 @@
 
         <div class="pub-work-split">
             <div class="pub-work-visual" style="background-image: url('{{ asset('images/about-workflow.jpg') }}');">
-                <span class="pub-work-badge">Pilot 1618</span>
+                <span class="pub-work-badge">KameraKita.ai</span>
                 <div>
                     <h3>Siap Memulai Rekaman?</h3>
                     <p>Lihat daftar tugas aktif yang tersedia atau masuk ke portal peninjauan.</p>
