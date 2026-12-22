@@ -50,38 +50,11 @@ class PublicAgentController extends Controller
             ->withHeaders($this->agentHeaders());
     }
 
-    public function contact(Request $request): Response
-    {
-        $title = 'Kontak KameraKita Mobile';
-        $description = 'Informasi kontak resmi tim operasional dan dukungan teknis KameraKita Mobile.';
-        $body = [
-            'Email operasional & dukungan: support@kamerakita.com',
-            'Telepon / WhatsApp dukungan: +62 811-0000-1618',
-            'Portal admin & QC: '.url('/admin/login'),
-        ];
-
-        return $this->renderInfoPage($request, '/contact', $title, $description, $body);
-    }
-
-    public function terms(Request $request): Response
-    {
-        $title = 'Ketentuan & Privasi KameraKita Mobile';
-        $description = 'Ketentuan penggunaan layanan, persetujuan perekaman, dan kebijakan privasi kontributor KameraKita Mobile.';
-        $body = [
-            'Kontributor wajib memastikan tidak ada data pribadi sensitif atau anak di bawah umur di dalam rekaman tanpa persetujuan tertulis yang sah.',
-            'Seluruh artefak rekaman (video, CSV IMU, manifest, dan dokumen persetujuan) disimpan di penyimpanan privat terenkripsi dan hanya diakses oleh reviewer serta administrator berwenang.',
-        ];
-
-        return $this->renderInfoPage($request, '/terms', $title, $description, $body);
-    }
-
     public function sitemap(): Response
     {
         $urls = [
             ['loc' => url('/'), 'priority' => '1.0'],
             ['loc' => url('/about'), 'priority' => '0.8'],
-            ['loc' => url('/contact'), 'priority' => '0.8'],
-            ['loc' => url('/terms'), 'priority' => '0.7'],
             ['loc' => url('/llms.txt'), 'priority' => '0.7'],
         ];
 
@@ -103,8 +76,6 @@ class PublicAgentController extends Controller
 ## Halaman Utama
 - [Beranda]({$base}/): Ringkasan platform, katalog tugas, dan metadata terstruktur.
 - [Tentang Kami]({$base}/about): Penjelasan arsitektur capture, validasi IMU, dan alur QC.
-- [Kontak]({$base}/contact): Email (support@kamerakita.com) dan saluran dukungan operasional.
-- [Ketentuan & Privasi]({$base}/terms): Kebijakan privasi, persetujuan perekaman, dan keamanan data.
 
 ## Endpoint Agen & API Publik
 - [Katalog Tugas Mobile (JSON)]({$base}/api/mobile/skilled-trade/tasks): Daftar tugas aktif (`?domain=household` atau `?domain=industrial`).
@@ -158,19 +129,6 @@ MD;
         ]);
     }
 
-    private function renderInfoPage(Request $request, string $path, string $title, string $description, array $body): Response
-    {
-        if ($this->wantsMarkdown($request)) {
-            $md = "# {$title}\n\n{$description}\n\n".implode("\n\n", $body)."\n";
-
-            return $this->markdownResponse($md);
-        }
-
-        return response()
-            ->view('public.page', compact('path', 'title', 'description', 'body'))
-            ->withHeaders($this->agentHeaders());
-    }
-
     private function wantsMarkdown(Request $request): bool
     {
         $accept = strtolower($request->header('Accept', ''));
@@ -204,8 +162,7 @@ Platform pengumpulan data video egosentris 1080p dan sensor IMU terverifikasi pe
 
 - **Katalog Tugas Aktif**: {$taskCount} tugas tersedia melalui `GET {$base}/api/mobile/skilled-trade/tasks`
 - **Tentang**: {$base}/about
-- **Kontak**: support@kamerakita.com | +62 811-0000-1618 ({$base}/contact)
-- **Ketentuan & Privasi**: {$base}/terms
+- **Kontak**: support@kamerakita.com | +62 811-0000-1618
 - **Portal Admin QC**: {$base}/admin/login
 MD;
     }

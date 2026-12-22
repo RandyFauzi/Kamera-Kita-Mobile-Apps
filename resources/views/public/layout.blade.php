@@ -25,8 +25,6 @@
         <nav class="pub-nav-links" aria-label="Navigasi publik">
             <a class="pub-nav-link" href="{{ url('/#katalog') }}">Katalog Tugas</a>
             <a class="pub-nav-link {{ request()->is('about') ? 'active' : '' }}" href="{{ url('/about') }}">Tentang</a>
-            <a class="pub-nav-link {{ request()->is('contact') ? 'active' : '' }}" href="{{ url('/contact') }}">Kontak</a>
-            <a class="pub-nav-link {{ request()->is('terms') ? 'active' : '' }}" href="{{ url('/terms') }}">Ketentuan</a>
         </nav>
         <div>
             <a class="pub-btn pub-btn-primary pub-btn-sm" href="{{ route('admin.login') }}">Portal Admin</a>
@@ -45,8 +43,6 @@
             <a href="mailto:support@kamerakita.com">support@kamerakita.com</a>
             <a href="tel:+6281100001618">+62 811-0000-1618</a>
             <a href="{{ url('/about') }}">Tentang</a>
-            <a href="{{ url('/contact') }}">Kontak</a>
-            <a href="{{ url('/terms') }}">Ketentuan</a>
             <a href="{{ url('/llms.txt') }}">llms.txt</a>
         </div>
     </div>

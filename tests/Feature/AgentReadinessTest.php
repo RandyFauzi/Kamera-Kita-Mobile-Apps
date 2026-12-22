@@ -23,8 +23,6 @@ class AgentReadinessTest extends TestCase
         $this->assertStringContainsString('"SoftwareApplication"', $html);
         $this->assertStringContainsString('mailto:support@kamerakita.com', $html);
         $this->assertStringContainsString('/about', $html);
-        $this->assertStringContainsString('/contact', $html);
-        $this->assertStringContainsString('/terms', $html);
         $this->assertStringContainsString('navigator.modelContext.registerTool', $html);
         $this->assertStringContainsString('toolname="search_mobile_tasks"', $html);
 
@@ -33,8 +31,6 @@ class AgentReadinessTest extends TestCase
         $this->assertStringContainsString('# KameraKita Mobile', $md->getContent());
 
         $this->get('/about')->assertOk();
-        $this->get('/contact')->assertOk();
-        $this->get('/terms')->assertOk();
 
         $sitemap = $this->get('/sitemap.xml')->assertOk();
         $this->assertStringContainsString('<urlset', $sitemap->getContent());
