@@ -597,33 +597,50 @@ button, input, select {
 
 /* Editorial About Page (inspired by clean reference layouts) */
 .pub-about-banner {
+  position: relative;
+  overflow: hidden;
   margin-top: 28px;
-  border-radius: 18px;
-  background:
-    radial-gradient(circle at 75% 30%, rgba(3, 105, 161, 0.35), transparent 55%),
-    radial-gradient(circle at 20% 75%, rgba(234, 88, 12, 0.16), transparent 45%),
-    linear-gradient(135deg, #0B1220 0%, #111C33 100%);
-  min-height: 220px;
+  border-radius: 20px;
+  background-color: #0B1220;
+  background-size: cover;
+  background-position: center;
+  min-height: 260px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   text-align: center;
-  padding: 44px 24px;
+  padding: 52px 24px;
   color: #FFFFFF;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.14);
+}
+
+.pub-about-banner::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(11, 18, 32, 0.42) 0%, rgba(11, 18, 32, 0.68) 100%);
+  z-index: 0;
+}
+
+.pub-about-banner > * {
+  position: relative;
+  z-index: 1;
 }
 
 .pub-about-banner h1 {
-  font-size: clamp(30px, 4.5vw, 44px);
+  font-size: clamp(32px, 5vw, 48px);
   font-weight: 800;
   color: #FFFFFF;
   margin: 0;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.35);
 }
 
 .pub-about-banner p {
   margin: 10px 0 0;
-  font-size: 14.5px;
-  color: rgba(255, 255, 255, 0.72);
+  font-size: 15px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.84);
 }
 
 .pub-tag {
@@ -665,6 +682,13 @@ button, input, select {
   border-radius: 14px;
   padding: 24px;
   box-shadow: var(--pub-shadow-sm);
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.pub-principle-card:hover {
+  transform: translateY(-3px);
+  border-color: #CBD5E1;
+  box-shadow: var(--pub-shadow-md);
 }
 
 .pub-icon-box {
@@ -743,16 +767,32 @@ button, input, select {
 }
 
 .pub-work-visual {
-  border-radius: 16px;
-  background:
-    radial-gradient(circle at 80% 20%, rgba(14, 165, 233, 0.25), transparent 55%),
-    linear-gradient(160deg, #0F2E52 0%, #0B1220 100%);
+  position: relative;
+  overflow: hidden;
+  border-radius: 18px;
+  background-color: #0F2E52;
+  background-size: cover;
+  background-position: center;
   padding: 28px;
   color: #FFFFFF;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  min-height: 320px;
+  min-height: 360px;
+  box-shadow: var(--pub-shadow-md);
+}
+
+.pub-work-visual::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.18) 0%, rgba(11, 18, 32, 0.84) 100%);
+  z-index: 0;
+}
+
+.pub-work-visual > * {
+  position: relative;
+  z-index: 1;
 }
 
 .pub-work-badge {
