@@ -24,9 +24,9 @@
         </a>
         <nav class="pub-nav-links" aria-label="Navigasi publik">
             <a class="pub-nav-link" href="{{ url('/#katalog') }}">Katalog Tugas</a>
-            <a class="pub-nav-link" href="{{ url('/about') }}">Tentang</a>
-            <a class="pub-nav-link" href="{{ url('/contact') }}">Kontak</a>
-            <a class="pub-nav-link" href="{{ url('/terms') }}">Ketentuan</a>
+            <a class="pub-nav-link {{ request()->is('about') ? 'active' : '' }}" href="{{ url('/about') }}">Tentang</a>
+            <a class="pub-nav-link {{ request()->is('contact') ? 'active' : '' }}" href="{{ url('/contact') }}">Kontak</a>
+            <a class="pub-nav-link {{ request()->is('terms') ? 'active' : '' }}" href="{{ url('/terms') }}">Ketentuan</a>
         </nav>
         <div>
             <a class="pub-btn pub-btn-primary pub-btn-sm" href="{{ route('admin.login') }}">Portal Admin</a>

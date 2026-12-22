@@ -26,13 +26,28 @@ class PublicAgentController extends Controller
     public function about(Request $request): Response
     {
         $title = 'Tentang KameraKita Mobile';
-        $description = 'Platform pengumpulan data video egosentris 1080p dan sensor IMU terverifikasi kriptografi untuk Household dan Industrial.';
+        $description = 'Panduan perekaman video dan sensor gerak untuk tugas Household dan Industrial dengan standar terverifikasi.';
         $body = [
-            'KameraKita Mobile menggabungkan aplikasi Android (Flutter + Kotlin Native) dengan portal QC berbasis web untuk mengumpulkan rekaman video dan data sensor IMU berkualitas tinggi.',
-            'Setiap rekaman dilengkapi pemeriksaan lokal (30 FPS terkunci, deteksi tangan MediaPipe, validasi CSV ACCEL/GYRO) serta tanda tangan ECDSA AndroidKeyStore.',
+            'KameraKita Mobile menghubungkan aplikasi perekaman di perangkat Android dengan portal peninjauan berbasis web untuk mengumpulkan video aktivitas kerja dan data sensor gerak yang konsisten.',
+            'Setiap rekaman dilengkapi pemeriksaan kualitas otomatis dan penyimpanan terenkripsi sebelum ditinjau oleh tim peninjau berwenang.',
         ];
 
-        return $this->renderInfoPage($request, '/about', $title, $description, $body);
+        if ($this->wantsMarkdown($request)) {
+            $md = "# {$title}\n\n{$description}\n\n".implode("\n\n", $body)."\n";
+
+            return $this->markdownResponse($md);
+        }
+
+        $taskCount = SkilledTradeTask::query()->where('active', true)->count();
+
+        return response()
+            ->view('public.about', [
+                'path' => '/about',
+                'title' => $title,
+                'description' => $description,
+                'taskCount' => $taskCount,
+            ])
+            ->withHeaders($this->agentHeaders());
     }
 
     public function contact(Request $request): Response
