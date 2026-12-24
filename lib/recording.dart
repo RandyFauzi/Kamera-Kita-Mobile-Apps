@@ -50,6 +50,53 @@ class RecordingHistory extends StatelessWidget {
     if (ok) historyRevision.value++;
   }
 
+  Future<void> _confirmAndDeleteClip(
+    BuildContext context,
+    Map<String, dynamic> clip,
+  ) async {
+    final id = clip['id'] as String?;
+    if (id == null || id.isEmpty) return;
+    final taskName = clip['task'] as String? ?? 'Rekaman';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Hapus rekaman?'),
+        content: Text(
+          'Rekaman "$taskName" belum diunggah ke server. Menghapusnya akan membuang berkas video & sensor dari perangkat ini secara permanen.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFB91C1C),
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    try {
+      await _camera.invokeMethod<bool>('deleteClip', {'id': id});
+      historyRevision.value++;
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Rekaman berhasil dihapus.')),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal menghapus rekaman: $e')),
+        );
+      }
+    }
+  }
+
   void _showServerClipDetails(
     BuildContext context,
     Map<String, dynamic> clip,
@@ -298,36 +345,41 @@ class RecordingHistory extends StatelessWidget {
                                     if (!isLocal) 'Perangkat lain',
                                   ].join(' · '),
                                 ),
-                                trailing: IconButton(
-                                  tooltip: isLocal
-                                      ? 'Detail dan QC'
-                                      : 'Info arsip server',
-                                  icon: Icon(
-                                    isLocal
-                                        ? Icons.fact_check_outlined
-                                        : Icons.info_outline_rounded,
-                                  ),
-                                  onPressed: () async {
-                                    if (!isLocal) {
-                                      _showServerClipDetails(
-                                        context,
-                                        clip,
-                                        serverClip,
-                                      );
-                                      return;
-                                    }
-                                    await Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (_) => ClipReview(
-                                          id: id,
-                                          directory: clip['directory'],
+                                trailing: isUploaded
+                                    ? IconButton(
+                                        tooltip: 'Info arsip terkunci',
+                                        icon: const Icon(
+                                          Icons.lock_outline_rounded,
+                                          size: 20,
+                                          color: Color(0xFF64748B),
                                         ),
+                                        onPressed: () => _showServerClipDetails(
+                                          context,
+                                          clip,
+                                          serverClip,
+                                        ),
+                                      )
+                                    : IconButton(
+                                        tooltip: 'Detail dan QC',
+                                        icon: const Icon(
+                                          Icons.fact_check_outlined,
+                                        ),
+                                        onPressed: up.isBusy
+                                            ? null
+                                            : () async {
+                                                await Navigator.push(
+                                                  context,
+                                                  MaterialPageRoute(
+                                                    builder: (_) => ClipReview(
+                                                      id: id,
+                                                      directory:
+                                                          clip['directory'],
+                                                    ),
+                                                  ),
+                                                );
+                                                historyRevision.value++;
+                                              },
                                       ),
-                                    );
-                                    historyRevision.value++;
-                                  },
-                                ),
                                 onTap: () async {
                                   if (!isLocal) {
                                     _showServerClipDetails(
@@ -435,25 +487,25 @@ class RecordingHistory extends StatelessWidget {
                                       ),
                                       const SizedBox(height: 8),
                                       Row(
-                                        mainAxisAlignment: MainAxisAlignment.end,
                                         children: [
                                           if (isLocal)
-                                            TextButton(
-                                              onPressed: () async {
-                                                await Navigator.push(
-                                                  context,
-                                                  MaterialPageRoute(
-                                                    builder: (_) => ClipReview(
-                                                      id: id,
-                                                      directory: clip['directory'],
-                                                    ),
+                                            TextButton.icon(
+                                              style: TextButton.styleFrom(
+                                                foregroundColor:
+                                                    const Color(0xFFB91C1C),
+                                              ),
+                                              onPressed: () =>
+                                                  _confirmAndDeleteClip(
+                                                    context,
+                                                    clip,
                                                   ),
-                                                );
-                                                historyRevision.value++;
-                                              },
-                                              child: const Text('Detail & QC'),
+                                              icon: const Icon(
+                                                Icons.delete_outline_rounded,
+                                                size: 18,
+                                              ),
+                                              label: const Text('Hapus'),
                                             ),
-                                          const SizedBox(width: 8),
+                                          const Spacer(),
                                           FilledButton.icon(
                                             onPressed: () =>
                                                 _uploadClip(context, clip),
@@ -507,30 +559,6 @@ class RecordingHistory extends StatelessWidget {
                                                   ),
                                                 ),
                                               ),
-                                              TextButton(
-                                                onPressed: () async {
-                                                  if (!isLocal) {
-                                                    _showServerClipDetails(
-                                                      context,
-                                                      clip,
-                                                      serverClip,
-                                                    );
-                                                    return;
-                                                  }
-                                                  await Navigator.push(
-                                                    context,
-                                                    MaterialPageRoute(
-                                                      builder: (_) => ClipReview(
-                                                        id: id,
-                                                        directory:
-                                                            clip['directory'],
-                                                      ),
-                                                    ),
-                                                  );
-                                                  historyRevision.value++;
-                                                },
-                                                child: const Text('Detail'),
-                                              ),
                                             ],
                                           );
                                         },
@@ -552,22 +580,27 @@ class RecordingHistory extends StatelessWidget {
                                               ),
                                             ),
                                           ),
-                                          TextButton(
-                                            onPressed: () async {
-                                              await Navigator.push(
-                                                context,
-                                                MaterialPageRoute(
-                                                  builder: (_) => ClipReview(
-                                                    id: id,
-                                                    directory: clip['directory'],
+                                          TextButton.icon(
+                                            style: TextButton.styleFrom(
+                                              foregroundColor:
+                                                  const Color(0xFFB91C1C),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 10,
                                                   ),
+                                            ),
+                                            onPressed: () =>
+                                                _confirmAndDeleteClip(
+                                                  context,
+                                                  clip,
                                                 ),
-                                              );
-                                              historyRevision.value++;
-                                            },
-                                            child: const Text('Detail & QC'),
+                                            icon: const Icon(
+                                              Icons.delete_outline_rounded,
+                                              size: 18,
+                                            ),
+                                            label: const Text('Hapus'),
                                           ),
-                                          const SizedBox(width: 6),
+                                          const SizedBox(width: 4),
                                           FilledButton.icon(
                                             onPressed: () =>
                                                 _uploadClip(context, clip),

@@ -401,6 +401,21 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
       stopRecording(result: result)
     case "history":
       result(loadHistory())
+    case "deleteClip":
+      let args = call.arguments as? [String: Any]
+      guard let id = args?["id"] as? String, !id.isEmpty, !id.contains("/") && !id.contains("..") else {
+        result(FlutterError(code: "INVALID", message: "ID klip tidak valid", details: nil))
+        return
+      }
+      let dir = recordingsRoot.appendingPathComponent(id, isDirectory: true)
+      do {
+        if FileManager.default.fileExists(atPath: dir.path) {
+          try FileManager.default.removeItem(at: dir)
+        }
+        result(true)
+      } catch {
+        result(FlutterError(code: "DELETE", message: error.localizedDescription, details: nil))
+      }
     case "inspect":
       let args = call.arguments as? [String: Any]
       guard let id = args?["id"] as? String else {

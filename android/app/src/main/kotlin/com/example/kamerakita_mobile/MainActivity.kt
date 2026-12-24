@@ -662,6 +662,20 @@ class MainActivity : FlutterActivity() {
                     }
                     startActivityForResult(intent, 42)
                 }
+                "deleteClip" -> {
+                    val rawId = call.argument<String>("id")?.trim().orEmpty()
+                    if (rawId.isEmpty() || rawId.contains("/") || rawId.contains("..")) {
+                        result.error("INVALID", "ID klip tidak valid", null)
+                        return@setMethodCallHandler
+                    }
+                    val dir = File(recordingsDir, rawId)
+                    val deleted = !dir.exists() || dir.deleteRecursively()
+                    if (deleted) {
+                        result.success(true)
+                    } else {
+                        result.error("DELETE", "Gagal menghapus berkas klip lokal.", null)
+                    }
+                }
                 "history" -> result.success(recordingsDir.listFiles().orEmpty()
                     .mapNotNull { dir ->
                         val plain = File(dir, "video.mp4")
