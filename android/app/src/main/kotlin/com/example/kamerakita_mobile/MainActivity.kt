@@ -157,7 +157,7 @@ class MainActivity : FlutterActivity() {
         if (requestCode == REQUEST_CODE_PERMISSIONS) {
             permissionResult?.let {
                 if (allPermissionsGranted()) bindCamera(it)
-                else it.error("PERMISSION", "Izin kamera diperlukan.", null)
+                else it.error("PERMISSION", "Izin kamera dan mikrofon diperlukan untuk merekam.", null)
             }
             permissionResult = null
         }
@@ -929,6 +929,9 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val REQUEST_CODE_PERMISSIONS = 10
-        private val REQUIRED_PERMISSIONS = arrayOf(Manifest.permission.CAMERA)
+        private val REQUIRED_PERMISSIONS = arrayOf(
+            Manifest.permission.CAMERA,
+            Manifest.permission.RECORD_AUDIO,
+        )
     }
 }

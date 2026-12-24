@@ -1,7 +1,9 @@
 package com.example.kamerakita_mobile.camera
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
 import android.util.Range
@@ -272,13 +274,21 @@ class CameraManager(
         preview?.targetRotation = rotation
     }
 
+    @SuppressLint("MissingPermission")
     fun startRecording(outputFile: File, rotation: Int, onStarted: () -> Unit, onComplete: (File?, RecordingStats?, Throwable?) -> Unit) {
         val videoCapture = checkNotNull(this.videoCapture)
         videoCapture.targetRotation = rotation
         val recordingOptions = FileOutputOptions.Builder(outputFile).build()
+        val hasAudioPermission = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
 
-        recording = videoCapture.output
+        val pending = videoCapture.output
             .prepareRecording(context, recordingOptions)
+            .let { if (hasAudioPermission) it.withAudioEnabled() else it }
+
+        recording = pending
             .start(ContextCompat.getMainExecutor(context)) { recordEvent ->
                 if (recordEvent is VideoRecordEvent.Start) onStarted()
                 if (recordEvent is VideoRecordEvent.Finalize) {
