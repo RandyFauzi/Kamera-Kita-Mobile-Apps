@@ -8,6 +8,7 @@
         || isset($filters['synthetic']) || (($filters['sort'] ?? 'latest') !== 'latest');
     $hasAnyFilter = $hasAdvanced || !empty($filters['q']) || !empty($filters['status']) || !empty($filters['imu']);
     $canBulkReview = auth('admin')->user()->can('reviewAny', App\Models\Clip::class);
+    $canBulkDelete = auth('admin')->user()->can('deleteAny', App\Models\Clip::class);
 @endphp
 
 <div class="kk-dashboard">
@@ -138,6 +139,9 @@
                 </select>
                 <input type="text" name="reason" placeholder="Catatan (wajib jika revisi/tolak)" maxlength="2000" aria-label="Catatan QC massal">
                 <button type="submit" class="button primary">Terapkan QC</button>
+                @if($canBulkDelete)
+                <button type="submit" class="button danger" formaction="{{ route('admin.clips.bulk-delete') }}" formnovalidate onclick="return confirm('Hapus permanen semua rekaman terpilih dari Cloudflare R2, penyimpanan lokal, dan database? Tindakan ini tidak dapat dibatalkan.');">Hapus Terpilih</button>
+                @endif
             </form>
             @endif
         </header>

@@ -26,7 +26,9 @@ Route::prefix('admin')->name('admin.')->group(function (): void {
         Route::get('rekaman', [AdminClipController::class, 'index'])->name('clips');
         Route::get('rekaman/export', [AdminClipController::class, 'export'])->name('clips.export');
         Route::post('rekaman/bulk-qc', [AdminClipController::class, 'bulkReview'])->name('clips.bulk-review');
+        Route::post('rekaman/bulk-delete', [AdminClipController::class, 'bulkDestroy'])->name('clips.bulk-delete');
         Route::get('rekaman/{clip}', [AdminClipController::class, 'show'])->whereNumber('clip')->name('clips.show');
+        Route::delete('rekaman/{clip}', [AdminClipController::class, 'destroy'])->whereNumber('clip')->name('clips.destroy');
         Route::get('rekaman/{clip}/revisi/{hash}/zip', [AdminClipController::class, 'bundle'])
             ->whereNumber('clip')->where('hash', '[a-f0-9]{64}')->name('clips.bundle');
         Route::get('rekaman/{clip}/revisi/{hash}/artefak/{artifact}', [AdminClipController::class, 'artifact'])

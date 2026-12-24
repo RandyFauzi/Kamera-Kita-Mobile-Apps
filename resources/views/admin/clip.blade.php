@@ -34,14 +34,24 @@
                 <span>IMU: @include('admin.partials.imu', ['imuStatus' => $hasImu ? $revision->imu_status : 'unchecked'])</span>
             </div>
         </div>
-        @can('download', $clip)
         <div class="actions">
+            @can('download', $clip)
             <a class="button" href="{{ route('admin.clips.bundle', [$clip, $revision->hash]) }}">
                 <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
                 <span>Unduh Paket ZIP</span>
             </a>
+            @endcan
+            @can('delete', $clip)
+            <form method="post" action="{{ route('admin.clips.destroy', $clip) }}" onsubmit="return confirm('Hapus permanen rekaman ini dari Cloudflare R2, penyimpanan lokal, dan database? Tindakan ini tidak dapat dibatalkan.');">
+                @csrf
+                @method('DELETE')
+                <button type="submit" class="button danger">
+                    <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>
+                    <span>Hapus Rekaman</span>
+                </button>
+            </form>
+            @endcan
         </div>
-        @endcan
     </header>
 
     <div class="kk-clip-layout">

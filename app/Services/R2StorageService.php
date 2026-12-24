@@ -116,6 +116,16 @@ class R2StorageService
         }
     }
 
+    public function deleteObject(string $objectKey): bool
+    {
+        $url = $this->objectUrl($objectKey);
+        $headers = $this->signRequest('DELETE', $this->objectPath($objectKey), [], '');
+
+        $response = Http::withHeaders($headers)->delete($url);
+
+        return $response->successful() || $response->status() === 404;
+    }
+
     private function objectPath(string $objectKey): string
     {
         $cleanKey = ltrim($objectKey, '/');

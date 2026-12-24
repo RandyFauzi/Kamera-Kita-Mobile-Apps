@@ -31,4 +31,14 @@ class ClipPolicy
     {
         return $this->download($admin, $clip);
     }
+
+    public function deleteAny(AdminUser $admin): bool
+    {
+        return $admin->role === 'administrator';
+    }
+
+    public function delete(AdminUser $admin, Clip $clip): bool
+    {
+        return $this->deleteAny($admin);
+    }
 }
