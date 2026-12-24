@@ -130,6 +130,32 @@ class _CaptureTasksState extends State<CaptureTasks>
       'narrated': false,
     };
     if (!context.mounted) return;
+    final imu = kIsWeb
+        ? const <String, dynamic>{'accelerometer': true, 'gyroscope': true}
+        : await const MethodChannel('kamerakita.ai/camera_sensor')
+              .invokeMapMethod<String, dynamic>('imuStatus')
+              .catchError((Object _) => null);
+    if (!context.mounted) return;
+
+    final imuReady =
+        imu != null && imu['accelerometer'] == true && imu['gyroscope'] == true;
+    if (imuReady) {
+      final result = await Navigator.push<Map<String, dynamic>>(
+        context,
+        MaterialPageRoute(builder: (_) => RecordTab(task: task)),
+      );
+      if (!context.mounted || result == null) return;
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => RecordingHistory(
+            highlightId: result['id'] as String?,
+          ),
+        ),
+      );
+      return;
+    }
+
     await Navigator.push<void>(
       context,
       MaterialPageRoute(builder: (_) => _CaptureBrief(task: task)),
