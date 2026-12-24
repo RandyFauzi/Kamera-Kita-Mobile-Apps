@@ -704,6 +704,7 @@ class _RecordTabState extends State<RecordTab> {
   Timer? _recordingTicker;
   Timer? _countdownTimer;
   bool _autoCountdownActive = false;
+  int _countdownGeneration = 0;
   int _countdownTotal = _autoStartSeconds;
   DateTime? _lastHandWarnAt;
   String? cameraError;
@@ -782,21 +783,34 @@ class _RecordTabState extends State<RecordTab> {
     _beginCountdown(seconds: _autoStartSeconds, auto: true);
   }
 
-  void _beginCountdown({required int seconds, required bool auto}) {
+  Future<void> _beginCountdown({required int seconds, required bool auto}) async {
     _countdownTimer?.cancel();
+    final gen = ++_countdownGeneration;
     setState(() {
       _autoCountdownActive = auto;
       _countdownTotal = seconds;
       countdown = seconds;
     });
+
     if (auto) {
       HapticFeedback.lightImpact();
-      _camera
-          .invokeMethod<void>('speak', {
-            'text': 'Perekaman akan dimulai dalam lima detik',
-            'lang': 'id-ID',
-          })
-          .catchError((Object _) {});
+      try {
+        await _camera
+            .invokeMethod<void>('speak', {
+              'text': 'Perekaman akan dimulai dalam lima detik',
+              'lang': 'id-ID',
+            })
+            .timeout(const Duration(seconds: 4));
+      } catch (_) {}
+      if (!mounted ||
+          gen != _countdownGeneration ||
+          !_autoCountdownActive ||
+          !landscape ||
+          recording ||
+          busy) {
+        return;
+      }
+      _camera.invokeMethod<void>('playCountdownAudio').catchError((Object _) {});
     } else {
       _camera.invokeMethod<void>('playCue', {'type': 'tick'}).catchError(
         (Object _) {},
@@ -804,7 +818,7 @@ class _RecordTabState extends State<RecordTab> {
     }
 
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (!mounted || !landscape || recording || busy) {
+      if (!mounted || gen != _countdownGeneration || !landscape || recording || busy) {
         _cancelCountdown();
         return;
       }
@@ -820,19 +834,21 @@ class _RecordTabState extends State<RecordTab> {
       } else {
         setState(() => countdown = next);
         HapticFeedback.selectionClick();
-        _camera.invokeMethod<void>('playCue', {'type': 'tick'}).catchError(
-          (Object _) {},
-        );
+        if (!auto) {
+          _camera.invokeMethod<void>('playCue', {'type': 'tick'}).catchError(
+            (Object _) {},
+          );
+        }
       }
     });
   }
 
   void _cancelCountdown() {
+    _countdownGeneration++;
     _countdownTimer?.cancel();
     _countdownTimer = null;
-    if (_autoCountdownActive) {
-      _camera.invokeMethod<void>('stopSpeaking').catchError((Object _) {});
-    }
+    _camera.invokeMethod<void>('stopSpeaking').catchError((Object _) {});
+    _camera.invokeMethod<void>('stopCountdownAudio').catchError((Object _) {});
     if (mounted && (countdown != 0 || _autoCountdownActive)) {
       setState(() {
         countdown = 0;
@@ -904,6 +920,7 @@ class _RecordTabState extends State<RecordTab> {
     monitor?.cancel();
     subscription?.cancel();
     _camera.invokeMethod<void>('stopSpeaking').catchError((Object _) {});
+    _camera.invokeMethod<void>('stopCountdownAudio').catchError((Object _) {});
     if (defaultTargetPlatform == TargetPlatform.iOS && !recording) {
       _camera.invokeMethod<void>('stopPreview').catchError((Object _) {});
     }

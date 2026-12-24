@@ -89,9 +89,12 @@ final class PerceptionStreamHandler: NSObject, FlutterStreamHandler {
   }
 }
 
-final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, AVCaptureVideoDataOutputSampleBufferDelegate {
+final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, AVCaptureVideoDataOutputSampleBufferDelegate, AVSpeechSynthesizerDelegate {
   private let keychainService = "com.kamerakita.mobile.secure"
   private let speechSynthesizer = AVSpeechSynthesizer()
+  private var pendingSpeechResult: FlutterResult?
+  private var countdownPlayer: AVAudioPlayer?
+  private weak var assetRegistrar: FlutterPluginRegistrar?
   private let session = AVCaptureSession()
   private let sessionQueue = DispatchQueue(label: "kamerakita.camera.session")
   private let videoDataQueue = DispatchQueue(label: "kamerakita.camera.analysis")
@@ -141,6 +144,8 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
 
   func register(with registry: FlutterPluginRegistry) {
     guard let registrar = registry.registrar(forPlugin: "CameraSensorBridge") else { return }
+    assetRegistrar = registrar
+    speechSynthesizer.delegate = self
     let messenger = registrar.messenger()
 
     registrar.register(CameraPreviewFactory(bridge: self), withId: "kamerakita/preview")
@@ -387,11 +392,18 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
       let text = (args?["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       let lang = (args?["lang"] as? String) ?? "id-ID"
       if !text.isEmpty {
-        speak(text: text, lang: lang)
+        speak(text: text, lang: lang, result: result)
+      } else {
+        result(nil)
       }
-      result(nil)
     case "stopSpeaking":
       stopSpeaking()
+      result(nil)
+    case "playCountdownAudio":
+      playCountdownAudio()
+      result(nil)
+    case "stopCountdownAudio":
+      stopCountdownAudio()
       result(nil)
     case "startRecording":
       let args = call.arguments as? [String: Any]
@@ -497,12 +509,20 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
     }
   }
 
-  private func speak(text: String, lang: String) {
+  private func speak(text: String, lang: String, result: @escaping FlutterResult) {
     DispatchQueue.main.async { [weak self] in
-      guard let self = self else { return }
+      guard let self = self else {
+        result(nil)
+        return
+      }
+      if let prev = self.pendingSpeechResult {
+        self.pendingSpeechResult = nil
+        prev(nil)
+      }
       if self.speechSynthesizer.isSpeaking {
         self.speechSynthesizer.stopSpeaking(at: .immediate)
       }
+      self.pendingSpeechResult = result
       let utterance = AVSpeechUtterance(string: text)
       utterance.voice = AVSpeechSynthesisVoice(language: lang)
         ?? AVSpeechSynthesisVoice(language: "id-ID")
@@ -518,6 +538,55 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
       if self.speechSynthesizer.isSpeaking {
         self.speechSynthesizer.stopSpeaking(at: .immediate)
       }
+      if let prev = self.pendingSpeechResult {
+        self.pendingSpeechResult = nil
+        prev(nil)
+      }
+    }
+  }
+
+  func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      if let prev = self.pendingSpeechResult {
+        self.pendingSpeechResult = nil
+        prev(nil)
+      }
+    }
+  }
+
+  func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      if let prev = self.pendingSpeechResult {
+        self.pendingSpeechResult = nil
+        prev(nil)
+      }
+    }
+  }
+
+  private func playCountdownAudio() {
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      self.countdownPlayer?.stop()
+      self.countdownPlayer = nil
+      guard let registrar = self.assetRegistrar else { return }
+      let key = registrar.lookupKey(forAsset: "assets/start_recording.mp3")
+      guard let path = Bundle.main.path(forResource: key, ofType: nil) else { return }
+      let url = URL(fileURLWithPath: path)
+      if let player = try? AVAudioPlayer(contentsOf: url) {
+        player.volume = 1.0
+        player.prepareToPlay()
+        player.play()
+        self.countdownPlayer = player
+      }
+    }
+  }
+
+  private func stopCountdownAudio() {
+    DispatchQueue.main.async { [weak self] in
+      self?.countdownPlayer?.stop()
+      self?.countdownPlayer = nil
     }
   }
 

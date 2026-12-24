@@ -22,11 +22,14 @@ import com.example.kamerakita_mobile.camera.CameraManager
 import com.example.kamerakita_mobile.camera.OrientationManager
 import com.example.kamerakita_mobile.episode.EpisodeManager
 import com.example.kamerakita_mobile.security.EncryptionManager
+import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.MediaPlayer
 import android.media.ToneGenerator
 import android.os.PowerManager
 import android.os.StatFs
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.view.WindowManager
 import java.util.Locale
 import com.example.kamerakita_mobile.security.HashManager
@@ -54,6 +57,8 @@ class MainActivity : FlutterActivity() {
     private var tts: TextToSpeech? = null
     private var ttsReady: Boolean = false
     private var pendingSpeechText: String? = null
+    private var pendingSpeechResult: MethodChannel.Result? = null
+    private var countdownPlayer: MediaPlayer? = null
     private lateinit var cameraManager: CameraManager
     private lateinit var sensorRecorder: SensorRecorder
     private lateinit var orientationManager: OrientationManager
@@ -107,7 +112,17 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun speak(text: String, lang: String) {
+    private fun finishPendingSpeech() {
+        runOnUiThread {
+            val cb = pendingSpeechResult
+            pendingSpeechResult = null
+            cb?.success(null)
+        }
+    }
+
+    private fun speak(text: String, lang: String, result: MethodChannel.Result) {
+        finishPendingSpeech()
+        pendingSpeechResult = result
         if (tts == null) {
             pendingSpeechText = text
             tts = TextToSpeech(this) { status ->
@@ -117,11 +132,27 @@ class MainActivity : FlutterActivity() {
                     if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                         tts?.language = Locale.getDefault()
                     }
+                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {}
+                        override fun onDone(utteranceId: String?) {
+                            finishPendingSpeech()
+                        }
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            finishPendingSpeech()
+                        }
+                        override fun onError(utteranceId: String?, errorCode: Int) {
+                            finishPendingSpeech()
+                        }
+                    })
                     ttsReady = true
                     pendingSpeechText?.let { pending ->
                         pendingSpeechText = null
                         tts?.speak(pending, TextToSpeech.QUEUE_FLUSH, null, "kk_voice_cue")
                     }
+                } else {
+                    pendingSpeechText = null
+                    finishPendingSpeech()
                 }
             }
             return
@@ -136,6 +167,42 @@ class MainActivity : FlutterActivity() {
     private fun stopSpeaking() {
         pendingSpeechText = null
         runCatching { tts?.stop() }
+        finishPendingSpeech()
+    }
+
+    private fun playCountdownAudio() {
+        stopCountdownAudio()
+        runCatching {
+            val afd = assets.openFd("start_recording.mp3")
+            val player = MediaPlayer()
+            player.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+            player.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+            afd.close()
+            player.setVolume(1.0f, 1.0f)
+            player.setOnCompletionListener { mp ->
+                runCatching { mp.release() }
+                if (countdownPlayer === mp) countdownPlayer = null
+            }
+            player.prepare()
+            player.start()
+            countdownPlayer = player
+        }
+    }
+
+    private fun stopCountdownAudio() {
+        val player = countdownPlayer
+        countdownPlayer = null
+        if (player != null) {
+            runCatching {
+                if (player.isPlaying) player.stop()
+                player.release()
+            }
+        }
     }
 
     private fun playCue(type: String) {
@@ -399,6 +466,7 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, METHOD_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "startCamera" -> {
+                    lastReportedHandCount = -1
                     if (allPermissionsGranted()) {
                         bindCamera(result)
                     } else {
@@ -759,12 +827,21 @@ class MainActivity : FlutterActivity() {
                     val text = call.argument<String>("text")?.trim().orEmpty()
                     val lang = call.argument<String>("lang") ?: "id-ID"
                     if (text.isNotEmpty()) {
-                        speak(text, lang)
+                        speak(text, lang, result)
+                    } else {
+                        result.success(null)
                     }
-                    result.success(null)
                 }
                 "stopSpeaking" -> {
                     stopSpeaking()
+                    result.success(null)
+                }
+                "playCountdownAudio" -> {
+                    playCountdownAudio()
+                    result.success(null)
+                }
+                "stopCountdownAudio" -> {
+                    stopCountdownAudio()
                     result.success(null)
                 }
                 "startRecording" -> {
@@ -982,6 +1059,7 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         releaseRecordingWakeLock()
         setKeepScreenOn(false)
+        stopCountdownAudio()
         runCatching { tts?.stop(); tts?.shutdown() }
         tts = null
         super.onDestroy()

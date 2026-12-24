@@ -28,6 +28,7 @@ class CameraManager(
     private val handAnalyzer: HandAnalyzer? = null
 ) {
     private var videoCapture: VideoCapture<Recorder>? = null
+    private var imageAnalysis: ImageAnalysis? = null
     private var recording: Recording? = null
     private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private var preview: Preview? = null
@@ -140,6 +141,7 @@ class CameraManager(
         provider?.unbindAll()
         preview = null
         videoCapture = null
+        imageAnalysis = null
     }
 
     @SuppressLint("UnsafeOptInUsageError")
@@ -181,17 +183,19 @@ class CameraManager(
                     .build()
                 videoCapture = VideoCapture.withOutput(recorder)
 
-                // Setup ImageAnalysis for Hand Tracking if available
-                var imageAnalysis: ImageAnalysis? = null
-                if (handAnalyzer != null) {
-                    imageAnalysis = ImageAnalysis.Builder()
-                        .setTargetResolution(Size(480, 360))
+                // Setup ImageAnalysis for Hand Tracking (16:9 to match Preview & VideoCapture surface combo)
+                var analysis: ImageAnalysis? = null
+                if (handAnalyzer != null && handAnalyzer.isReady) {
+                    analysis = ImageAnalysis.Builder()
+                        .setTargetResolution(Size(640, 360))
+                        .setTargetRotation(view.display.rotation)
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build()
-                    imageAnalysis.setAnalyzer(cameraExecutor) { imageProxy ->
+                    analysis.setAnalyzer(cameraExecutor) { imageProxy ->
                         handAnalyzer.analyze(imageProxy)
                     }
                 }
+                imageAnalysis = analysis
 
                 val usePhysicalWide = preferWide && wideMode == "physical" && wideCameraSelector != null
                 val cameraSelector = if (usePhysicalWide) wideCameraSelector!! else normalCameraSelector
@@ -199,16 +203,17 @@ class CameraManager(
                 cameraProvider.unbindAll()
 
                 val useCases = mutableListOf<UseCase>(cameraPreview, videoCapture!!)
-                if (imageAnalysis != null) useCases.add(imageAnalysis)
+                if (analysis != null) useCases.add(analysis)
 
                 currentCamera = try {
-                    handTrackingAvailable = imageAnalysis != null
+                    handTrackingAvailable = analysis != null
                     cameraProvider.bindToLifecycle(
                         lifecycleOwner, cameraSelector, *useCases.toTypedArray()
                     )
                 } catch (e: IllegalArgumentException) {
                     // Fallback: some devices cannot bind Preview + VideoCapture + ImageAnalysis simultaneously
                     cameraProvider.unbindAll()
+                    imageAnalysis = null
                     handTrackingAvailable = false
                     cameraProvider.bindToLifecycle(
                         lifecycleOwner, cameraSelector, cameraPreview, videoCapture!!
@@ -272,6 +277,7 @@ class CameraManager(
 
     fun updatePreviewRotation(rotation: Int) {
         preview?.targetRotation = rotation
+        imageAnalysis?.targetRotation = rotation
     }
 
     @SuppressLint("MissingPermission")

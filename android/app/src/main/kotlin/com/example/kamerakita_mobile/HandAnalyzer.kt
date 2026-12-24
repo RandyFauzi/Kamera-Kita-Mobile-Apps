@@ -1,18 +1,20 @@
 package com.example.kamerakita_mobile
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Matrix
 import android.os.SystemClock
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
-import com.google.mediapipe.tasks.vision.core.ImageProcessingOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 
 class HandAnalyzer(context: Context, private val onHandCount: (Int) -> Unit) : ImageAnalysis.Analyzer {
     private var handLandmarker: HandLandmarker? = null
-    
+    val isReady: Boolean get() = handLandmarker != null
+
     private var framesReceived = 0
     private var framesAnalyzed = 0
     private var framesDropped = 0
@@ -32,26 +34,25 @@ class HandAnalyzer(context: Context, private val onHandCount: (Int) -> Unit) : I
                 .setBaseOptions(baseOptions)
                 .setRunningMode(RunningMode.LIVE_STREAM)
                 .setNumHands(2)
-                .setResultListener { result, imageProxy ->
+                .setMinHandDetectionConfidence(0.4f)
+                .setMinHandPresenceConfidence(0.4f)
+                .setMinTrackingConfidence(0.4f)
+                .setResultListener { result, _ ->
                     val count = result.landmarks().size
                     onHandCount(count)
-                    
+
                     if (isRecording) {
                         framesAnalyzed++
                         if (count > 0) framesWithHands++
-                        
-                        // Approximate latency (MediaPipe doesn't pass back our exact start timestamp cleanly in result, 
-                        // but we use imageProxy timestamp as an approximation if we attached it.
-                        // For exact latency, we track it before detectAsync)
                     }
                 }
                 .setErrorListener { error ->
-                    error.printStackTrace()
+                    android.util.Log.e("HandAnalyzer", "MediaPipe error: ${error.message}", error)
                 }
                 .build()
             handLandmarker = HandLandmarker.createFromOptions(context, options)
         } catch (e: Throwable) {
-            android.util.Log.e("HandAnalyzer", "MediaPipe JNI library not found. Emulator mode fallback.")
+            android.util.Log.e("HandAnalyzer", "MediaPipe init failed: ${e.message}", e)
             handLandmarker = null
         }
     }
@@ -67,14 +68,11 @@ class HandAnalyzer(context: Context, private val onHandCount: (Int) -> Unit) : I
 
     fun stopRecordingStats(): Map<String, Any> {
         isRecording = false
-        // Calculate dropped frames based on received vs analyzed.
-        // If ImageAnalysis is STRATEGY_KEEP_ONLY_LATEST, the framework itself drops frames before we receive them.
-        // But `framesDropped` here represents frames WE dropped internally or MediaPipe failed to process.
         framesDropped = framesReceived - framesAnalyzed
         if (framesDropped < 0) framesDropped = 0
-        
+
         val avgLatency = if (framesAnalyzed > 0) analysisLatencySumMs / framesAnalyzed else 0
-        
+
         return mapOf(
             "frames_received" to framesReceived,
             "frames_analyzed" to framesAnalyzed,
@@ -104,24 +102,37 @@ class HandAnalyzer(context: Context, private val onHandCount: (Int) -> Unit) : I
 
         val startTime = SystemClock.uptimeMillis()
         try {
-            val bitmap = imageProxy.toBitmap()
-            val mpImage = BitmapImageBuilder(bitmap).build()
-            val processingOptions = ImageProcessingOptions.builder()
-                .setRotationDegrees(imageProxy.imageInfo.rotationDegrees)
-                .build()
-            landmarker.detectAsync(mpImage, processingOptions, startTime)
+            val rawBitmap = imageProxy.toBitmap()
+            val rot = imageProxy.imageInfo.rotationDegrees
+            val uprightBitmap = if (rot != 0) {
+                val matrix = Matrix().apply { postRotate(rot.toFloat()) }
+                val rotated = Bitmap.createBitmap(
+                    rawBitmap,
+                    0,
+                    0,
+                    rawBitmap.width,
+                    rawBitmap.height,
+                    matrix,
+                    true,
+                )
+                rawBitmap.recycle()
+                rotated
+            } else {
+                rawBitmap
+            }
+            val mpImage = BitmapImageBuilder(uprightBitmap).build()
+            landmarker.detectAsync(mpImage, startTime)
 
             if (isRecording) {
                 analysisLatencySumMs += (SystemClock.uptimeMillis() - startTime)
             }
         } catch (e: Exception) {
-            e.printStackTrace()
-            // If exception occurs, we consider it dropped since it won't hit resultListener
+            android.util.Log.e("HandAnalyzer", "Frame analyze failed: ${e.message}")
         } finally {
             imageProxy.close()
         }
     }
-    
+
     fun close() {
         handLandmarker?.close()
     }
