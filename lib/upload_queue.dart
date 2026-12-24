@@ -37,6 +37,9 @@ class ServerClipStatus {
     required this.clipId,
     required this.qcStatus,
     required this.qcLabel,
+    this.taskName,
+    this.narrated = false,
+    this.receivedAt,
     this.reason,
     this.durationSeconds = 0,
   });
@@ -44,6 +47,9 @@ class ServerClipStatus {
   final String clipId;
   final String qcStatus; // approved | revision_requested | rejected | pending
   final String qcLabel;
+  final String? taskName;
+  final bool narrated;
+  final DateTime? receivedAt;
   final String? reason;
   final double durationSeconds;
 }
@@ -54,12 +60,140 @@ class ServerClipsSnapshot {
     this.approvedSeconds = 0,
     this.uploadedSeconds = 0,
     this.rejectedSeconds = 0,
+    this.fetchedFromServer = false,
   });
 
   final Map<String, ServerClipStatus> byId;
   final double approvedSeconds;
   final double uploadedSeconds;
   final double rejectedSeconds;
+  final bool fetchedFromServer;
+}
+
+class AccountClipHistory {
+  static String? normalizeOwnerId(dynamic value) {
+    if (value == null) return null;
+    final s = value.toString().trim();
+    return s.isEmpty ? null : s;
+  }
+
+  static String? normalizeEmail(dynamic value) {
+    if (value == null) return null;
+    final s = value.toString().trim().toLowerCase();
+    return s.isEmpty ? null : s;
+  }
+
+  /// Returns true if a local clip belongs to [currentUser].
+  ///
+  /// - If the clip carries `owner_user_id` or `owner_email`, it MUST match the
+  ///   logged-in user.
+  /// - For legacy local clips (recorded before owner tagging):
+  ///   - If the clip is on [serverSnapshot] for this user, it belongs to them.
+  ///   - If the clip was already uploaded (`uploaded == true`) and the server
+  ///     snapshot was successfully fetched yet does NOT contain it, it belongs
+  ///     to another account and is hidden.
+  static bool belongsToCurrentUser(
+    Map<dynamic, dynamic> clip, {
+    required Map<String, dynamic>? currentUser,
+    required ServerClipsSnapshot serverSnapshot,
+  }) {
+    final currentId = normalizeOwnerId(currentUser?['id']);
+    final currentEmail = normalizeEmail(currentUser?['email']);
+
+    final clipOwnerId = normalizeOwnerId(clip['owner_user_id']);
+    final clipOwnerEmail = normalizeEmail(clip['owner_email']);
+
+    if (clipOwnerId != null || clipOwnerEmail != null) {
+      if (currentId == null && currentEmail == null) return false;
+      if (clipOwnerId != null && currentId != null) {
+        return clipOwnerId == currentId;
+      }
+      if (clipOwnerEmail != null && currentEmail != null) {
+        return clipOwnerEmail == currentEmail;
+      }
+      return false;
+    }
+
+    // Legacy clip without owner_user_id/owner_email in metadata.json
+    final id = (clip['id'] ?? '').toString().toLowerCase();
+    if (id.isNotEmpty && serverSnapshot.byId.containsKey(id)) {
+      return true;
+    }
+    if (clip['uploaded'] == true && serverSnapshot.fetchedFromServer) {
+      return false;
+    }
+    return true;
+  }
+
+  static List<Map<String, dynamic>> filterLocalClips(
+    List<dynamic> localClips, {
+    required Map<String, dynamic>? currentUser,
+    required ServerClipsSnapshot serverSnapshot,
+  }) {
+    final out = <Map<String, dynamic>>[];
+    for (final raw in localClips) {
+      if (raw is! Map) continue;
+      if (!belongsToCurrentUser(
+        raw,
+        currentUser: currentUser,
+        serverSnapshot: serverSnapshot,
+      )) {
+        continue;
+      }
+      out.add(Map<String, dynamic>.from(raw));
+    }
+    return out;
+  }
+
+  /// Filters local clips by active account and merges in cloud-only clips
+  /// recorded on other devices from [serverSnapshot], sorted newest-first.
+  static List<Map<String, dynamic>> mergeLocalAndServer({
+    required List<dynamic> localClips,
+    required ServerClipsSnapshot serverSnapshot,
+    required Map<String, dynamic>? currentUser,
+  }) {
+    final merged = <Map<String, dynamic>>[];
+    final seenIds = <String>{};
+
+    for (final clip in filterLocalClips(
+      localClips,
+      currentUser: currentUser,
+      serverSnapshot: serverSnapshot,
+    )) {
+      final id = (clip['id'] ?? '').toString().toLowerCase();
+      if (id.isNotEmpty) seenIds.add(id);
+      merged.add({
+        ...clip,
+        'is_local': true,
+      });
+    }
+
+    for (final entry in serverSnapshot.byId.entries) {
+      final id = entry.key.toLowerCase();
+      if (seenIds.contains(id)) continue;
+      final sc = entry.value;
+      merged.add({
+        'id': sc.clipId,
+        'time': (sc.receivedAt ?? DateTime.fromMillisecondsSinceEpoch(0))
+            .millisecondsSinceEpoch,
+        'directory': null,
+        'task': (sc.taskName != null && sc.taskName!.trim().isNotEmpty)
+            ? sc.taskName!.trim()
+            : 'Rekaman',
+        'duration_ms': (sc.durationSeconds * 1000).round(),
+        'uploaded': true,
+        'is_local': false,
+        'narrated': sc.narrated,
+      });
+    }
+
+    merged.sort(
+      (a, b) => ((b['time'] as num?)?.toInt() ?? 0).compareTo(
+        (a['time'] as num?)?.toInt() ?? 0,
+      ),
+    );
+    return merged;
+  }
 }
 
 class ServerClipStatusRepository {
@@ -79,8 +213,12 @@ class ServerClipStatusRepository {
         for (final item in rawClips.whereType<Map>()) {
           final id = item['clip_id']?.toString().toLowerCase() ?? '';
           if (id.isEmpty) continue;
+          final rawDate = item['received_at']?.toString();
           map[id] = ServerClipStatus(
             clipId: id,
+            taskName: item['task_name']?.toString(),
+            narrated: item['narrated'] == true,
+            receivedAt: rawDate != null ? DateTime.tryParse(rawDate)?.toLocal() : null,
             qcStatus: (item['qc_status'] ?? 'pending').toString(),
             qcLabel: (item['qc_label'] ?? 'Menunggu review').toString(),
             reason: item['reason']?.toString(),
@@ -98,6 +236,7 @@ class ServerClipStatusRepository {
             (summary['uploaded_seconds'] as num?)?.toDouble() ?? 0.0,
         rejectedSeconds:
             (summary['rejected_seconds'] as num?)?.toDouble() ?? 0.0,
+        fetchedFromServer: true,
       );
     } catch (_) {
       return const ServerClipsSnapshot();
@@ -106,9 +245,22 @@ class ServerClipStatusRepository {
 }
 
 class UploadQueueManager {
-  UploadQueueManager._();
+  UploadQueueManager._() {
+    _lastToken = ApiClient.instance.token;
+    ApiClient.instance.tokenNotifier.addListener(_onAuthTokenChanged);
+  }
 
   static final UploadQueueManager instance = UploadQueueManager._();
+
+  String? _lastToken;
+
+  void _onAuthTokenChanged() {
+    final next = ApiClient.instance.token;
+    if (next != _lastToken) {
+      _lastToken = next;
+      clearStates();
+    }
+  }
 
   static const MethodChannel _channel = MethodChannel(
     'kamerakita.ai/camera_sensor',
@@ -138,6 +290,16 @@ class UploadQueueManager {
     if (token != null && !token.isCancelled) {
       token.cancel('Dibatalkan oleh pengguna');
     }
+  }
+
+  void clearStates() {
+    for (final token in _activeCancelTokens.values) {
+      if (!token.isCancelled) {
+        token.cancel('Sesi akun berubah');
+      }
+    }
+    _activeCancelTokens.clear();
+    statesNotifier.value = {};
   }
 
   ClipUploadState stateFor(String clipId) =>

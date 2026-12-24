@@ -259,24 +259,31 @@ class ProfileDashboard extends StatelessWidget {
         body: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 720),
-            child: ValueListenableBuilder<String?>(
-              valueListenable: ApiClient.instance.tokenNotifier,
-              builder: (context, _, _) => ValueListenableBuilder<int>(
+            child: ValueListenableBuilder<Map<String, dynamic>?>(
+              valueListenable: ApiClient.instance.userNotifier,
+              builder: (context, currentUser, _) => ValueListenableBuilder<int>(
                 valueListenable: historyRevision,
                 builder: (context, _, _) =>
                     FutureBuilder<(List<dynamic>, ServerClipsSnapshot)>(
                   future: _loadDashboardData(),
                   builder: (context, snapshot) {
-                    final clips = snapshot.data?.$1 ?? const [];
+                    final rawLocalClips = snapshot.data?.$1 ?? const [];
                     final server =
                         snapshot.data?.$2 ?? const ServerClipsSnapshot();
-                    var localProductionMs = 0;
+                    final clips = AccountClipHistory.filterLocalClips(
+                      rawLocalClips,
+                      currentUser: currentUser,
+                      serverSnapshot: server,
+                    );
+                    var localOnlyMs = 0;
                     var localUploadedMs = 0;
                     var localRejectedMs = 0;
                     for (final raw in clips) {
-                      if (raw is! Map) continue;
+                      final id = (raw['id'] ?? '').toString().toLowerCase();
                       final ms = (raw['duration_ms'] as num?)?.toInt() ?? 0;
-                      localProductionMs += ms;
+                      if (!server.byId.containsKey(id)) {
+                        localOnlyMs += ms;
+                      }
                       if (raw['uploaded'] == true) localUploadedMs += ms;
                       if (raw['local_result'] == 'Perlu perbaikan') {
                         localRejectedMs += ms;
@@ -284,10 +291,7 @@ class ProfileDashboard extends StatelessWidget {
                     }
                     final serverProdMs = (server.uploadedSeconds * 1000).round();
                     final productionHours =
-                        (localProductionMs > serverProdMs
-                                ? localProductionMs
-                                : serverProdMs) /
-                            3600000.0;
+                        (serverProdMs + localOnlyMs) / 3600000.0;
                     final uploadedHours =
                         (server.uploadedSeconds > 0
                                 ? server.uploadedSeconds / 3600.0

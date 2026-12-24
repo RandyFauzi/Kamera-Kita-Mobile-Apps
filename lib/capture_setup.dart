@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'api_client.dart';
 import 'capture_theme.dart';
 import 'clear_glass.dart';
 import 'contributor_profile.dart';
@@ -117,6 +118,7 @@ class _CaptureTasksState extends State<CaptureTasks>
       }
     }
 
+    final currentUser = ApiClient.instance.currentUser;
     final task = <String, dynamic>{
       'task_id': selected.id,
       'category': selected.category,
@@ -126,6 +128,10 @@ class _CaptureTasksState extends State<CaptureTasks>
       'auto_stop': config?.autoStop ?? true,
       'duration_limit_minutes':
           config?.durationMinutes ?? selected.maxDurationMinutes,
+      if (currentUser?['id'] != null)
+        'owner_user_id': currentUser!['id'].toString(),
+      if (currentUser?['email'] != null)
+        'owner_email': currentUser!['email'].toString().trim().toLowerCase(),
       ...profile.toJson(),
       'narrated': false,
     };

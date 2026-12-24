@@ -1021,10 +1021,21 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
       let attrs = try? FileManager.default.attributesOfItem(atPath: videoUrl.path)
       let created = (attrs?[.creationDate] as? Date) ?? Date()
       var taskName = "Rekaman"
+      var ownerUserId: String? = nil
+      var ownerEmail: String? = nil
       if let metaData = try? Data(contentsOf: dir.appendingPathComponent("metadata.json")),
-         let meta = try? JSONSerialization.jsonObject(with: metaData) as? [String: Any],
-         let name = meta["task_name"] as? String {
-        taskName = name
+         let meta = try? JSONSerialization.jsonObject(with: metaData) as? [String: Any] {
+        if let name = meta["task_name"] as? String {
+          taskName = name
+        }
+        if let uid = meta["owner_user_id"] {
+          let uidStr = "\(uid)".trimmingCharacters(in: .whitespacesAndNewlines)
+          if !uidStr.isEmpty { ownerUserId = uidStr }
+        }
+        if let email = meta["owner_email"] as? String {
+          let emailStr = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+          if !emailStr.isEmpty { ownerEmail = emailStr }
+        }
       }
       var durationMs = 0
       if let specsData = try? Data(contentsOf: dir.appendingPathComponent("specs.json")),
@@ -1038,14 +1049,21 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
          let up = rev["uploaded"] as? Bool {
         uploaded = up
       }
-      items.append([
+      var entry: [String: Any] = [
         "id": dir.lastPathComponent,
         "time": Int(created.timeIntervalSince1970 * 1000),
         "directory": dir.path,
         "task": taskName,
         "duration_ms": durationMs,
         "uploaded": uploaded,
-      ])
+      ]
+      if let ownerUserId = ownerUserId {
+        entry["owner_user_id"] = ownerUserId
+      }
+      if let ownerEmail = ownerEmail {
+        entry["owner_email"] = ownerEmail
+      }
+      items.append(entry)
     }
     return items.sorted { ($0["time"] as? Int ?? 0) > ($1["time"] as? Int ?? 0) }
   }

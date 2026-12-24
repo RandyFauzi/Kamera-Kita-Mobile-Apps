@@ -638,7 +638,10 @@ class MainActivity : FlutterActivity() {
                     }
                     .sortedByDescending { it.second.lastModified() }
                     .map { (dir, video) ->
-                        val taskName = runCatching { JSONObject(File(dir, "metadata.json").readText()).optString("task_name") }.getOrNull()
+                        val metaJson = runCatching { JSONObject(File(dir, "metadata.json").readText()) }.getOrNull()
+                        val taskName = metaJson?.optString("task_name")?.ifEmpty { null }
+                        val ownerUserId = metaJson?.optString("owner_user_id")?.ifEmpty { null }
+                        val ownerEmail = metaJson?.optString("owner_email")?.ifEmpty { null }
                         val manifestJson = runCatching { JSONObject(File(dir, "manifest.json").readText()) }.getOrNull()
                         val durationNs = manifestJson?.optJSONObject("episode")?.optLong("video_duration_ns", 0L) ?: 0L
                         val reviewJson = runCatching { JSONObject(File(dir, "review.json").readText()) }.getOrNull()
@@ -649,6 +652,8 @@ class MainActivity : FlutterActivity() {
                             "time" to video.lastModified(),
                             "directory" to dir.path,
                             "task" to taskName,
+                            "owner_user_id" to ownerUserId,
+                            "owner_email" to ownerEmail,
                             "duration_ms" to (durationNs / 1_000_000L),
                             "uploaded" to uploaded,
                             "local_result" to localResult
