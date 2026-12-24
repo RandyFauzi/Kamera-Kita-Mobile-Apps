@@ -94,7 +94,7 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
   private let speechSynthesizer = AVSpeechSynthesizer()
   private var pendingSpeechResult: FlutterResult?
   private var countdownPlayer: AVAudioPlayer?
-  private weak var assetRegistrar: FlutterPluginRegistrar?
+  private var countdownAudioUrl: URL?
   private let session = AVCaptureSession()
   private let sessionQueue = DispatchQueue(label: "kamerakita.camera.session")
   private let videoDataQueue = DispatchQueue(label: "kamerakita.camera.analysis")
@@ -144,8 +144,16 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
 
   func register(with registry: FlutterPluginRegistry) {
     guard let registrar = registry.registrar(forPlugin: "CameraSensorBridge") else { return }
-    assetRegistrar = registrar
     speechSynthesizer.delegate = self
+    let audioKey = registrar.lookupKey(forAsset: "assets/start_recording.mp3")
+    if let path = Bundle.main.path(forResource: audioKey, ofType: nil) {
+      countdownAudioUrl = URL(fileURLWithPath: path)
+    } else {
+      let direct = Bundle.main.bundleURL.appendingPathComponent(audioKey)
+      if FileManager.default.fileExists(atPath: direct.path) {
+        countdownAudioUrl = direct
+      }
+    }
     let messenger = registrar.messenger()
 
     registrar.register(CameraPreviewFactory(bridge: self), withId: "kamerakita/preview")
@@ -570,15 +578,18 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
       guard let self = self else { return }
       self.countdownPlayer?.stop()
       self.countdownPlayer = nil
-      guard let registrar = self.assetRegistrar else { return }
-      let key = registrar.lookupKey(forAsset: "assets/start_recording.mp3")
-      guard let path = Bundle.main.path(forResource: key, ofType: nil) else { return }
-      let url = URL(fileURLWithPath: path)
+      guard let url = self.countdownAudioUrl else {
+        self.playCue("tick")
+        return
+      }
+      self.configureAudioSession()
       if let player = try? AVAudioPlayer(contentsOf: url) {
         player.volume = 1.0
         player.prepareToPlay()
         player.play()
         self.countdownPlayer = player
+      } else {
+        self.playCue("tick")
       }
     }
   }
@@ -610,10 +621,11 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
     do {
       try audioSession.setCategory(
         .playAndRecord,
-        mode: .videoRecording,
+        mode: .default,
         options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers]
       )
       try audioSession.setActive(true)
+      try? audioSession.overrideOutputAudioPort(.speaker)
     } catch {
       // Continue even if audio session category cannot be customized.
     }
@@ -647,6 +659,7 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
   }
 
   private func configureSession(preferWide: Bool, completion: @escaping (Error?) -> Void) {
+    session.automaticallyConfiguresApplicationAudioSession = false
     session.beginConfiguration()
     session.sessionPreset = .hd1920x1080
 
