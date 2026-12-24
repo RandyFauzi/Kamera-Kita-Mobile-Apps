@@ -91,6 +91,7 @@ final class PerceptionStreamHandler: NSObject, FlutterStreamHandler {
 
 final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, AVCaptureVideoDataOutputSampleBufferDelegate {
   private let keychainService = "com.kamerakita.mobile.secure"
+  private let speechSynthesizer = AVSpeechSynthesizer()
   private let session = AVCaptureSession()
   private let sessionQueue = DispatchQueue(label: "kamerakita.camera.session")
   private let videoDataQueue = DispatchQueue(label: "kamerakita.camera.analysis")
@@ -381,6 +382,17 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
       let type = (args?["type"] as? String) ?? "tick"
       playCue(type)
       result(nil)
+    case "speak":
+      let args = call.arguments as? [String: Any]
+      let text = (args?["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      let lang = (args?["lang"] as? String) ?? "id-ID"
+      if !text.isEmpty {
+        speak(text: text, lang: lang)
+      }
+      result(nil)
+    case "stopSpeaking":
+      stopSpeaking()
+      result(nil)
     case "startRecording":
       let args = call.arguments as? [String: Any]
       let metadata = (args?["metadata"] as? [String: Any]) ?? [:]
@@ -466,7 +478,31 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
     case "error":
       AudioServicesPlaySystemSound(1073)
     default:
-      AudioServicesPlaySystemSound(1104)
+      AudioServicesPlaySystemSound(1057)
+    }
+  }
+
+  private func speak(text: String, lang: String) {
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      if self.speechSynthesizer.isSpeaking {
+        self.speechSynthesizer.stopSpeaking(at: .immediate)
+      }
+      let utterance = AVSpeechUtterance(string: text)
+      utterance.voice = AVSpeechSynthesisVoice(language: lang)
+        ?? AVSpeechSynthesisVoice(language: "id-ID")
+      utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 1.05
+      utterance.volume = 1.0
+      self.speechSynthesizer.speak(utterance)
+    }
+  }
+
+  private func stopSpeaking() {
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      if self.speechSynthesizer.isSpeaking {
+        self.speechSynthesizer.stopSpeaking(at: .immediate)
+      }
     }
   }
 

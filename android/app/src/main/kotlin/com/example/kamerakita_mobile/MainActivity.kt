@@ -26,7 +26,9 @@ import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.PowerManager
 import android.os.StatFs
+import android.speech.tts.TextToSpeech
 import android.view.WindowManager
+import java.util.Locale
 import com.example.kamerakita_mobile.security.HashManager
 import com.example.kamerakita_mobile.security.KeystoreManager
 import com.example.kamerakita_mobile.sensors.SensorRecorder
@@ -49,6 +51,9 @@ class MainActivity : FlutterActivity() {
     private var orientationEventSink: EventChannel.EventSink? = null
     private var perceptionEventSink: EventChannel.EventSink? = null
     private var lastReportedHandCount: Int = -1
+    private var tts: TextToSpeech? = null
+    private var ttsReady: Boolean = false
+    private var pendingSpeechText: String? = null
     private lateinit var cameraManager: CameraManager
     private lateinit var sensorRecorder: SensorRecorder
     private lateinit var orientationManager: OrientationManager
@@ -100,6 +105,37 @@ class MainActivity : FlutterActivity() {
                 recordingWakeLock?.release()
             }
         }
+    }
+
+    private fun speak(text: String, lang: String) {
+        if (tts == null) {
+            pendingSpeechText = text
+            tts = TextToSpeech(this) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    val locale = if (lang.startsWith("en", ignoreCase = true)) Locale.US else Locale("id", "ID")
+                    val res = tts?.setLanguage(locale)
+                    if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                        tts?.language = Locale.getDefault()
+                    }
+                    ttsReady = true
+                    pendingSpeechText?.let { pending ->
+                        pendingSpeechText = null
+                        tts?.speak(pending, TextToSpeech.QUEUE_FLUSH, null, "kk_voice_cue")
+                    }
+                }
+            }
+            return
+        }
+        if (ttsReady) {
+            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "kk_voice_cue")
+        } else {
+            pendingSpeechText = text
+        }
+    }
+
+    private fun stopSpeaking() {
+        pendingSpeechText = null
+        runCatching { tts?.stop() }
     }
 
     private fun playCue(type: String) {
@@ -705,6 +741,18 @@ class MainActivity : FlutterActivity() {
                     playCue(cueType)
                     result.success(null)
                 }
+                "speak" -> {
+                    val text = call.argument<String>("text")?.trim().orEmpty()
+                    val lang = call.argument<String>("lang") ?: "id-ID"
+                    if (text.isNotEmpty()) {
+                        speak(text, lang)
+                    }
+                    result.success(null)
+                }
+                "stopSpeaking" -> {
+                    stopSpeaking()
+                    result.success(null)
+                }
                 "startRecording" -> {
                     if (!orientationManager.isLandscape()) {
                         result.error("ORIENTATION_INVALID", "Must record in landscape", null)
@@ -920,6 +968,8 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         releaseRecordingWakeLock()
         setKeepScreenOn(false)
+        runCatching { tts?.stop(); tts?.shutdown() }
+        tts = null
         super.onDestroy()
         activityScope.cancel()
         displayManager.unregisterDisplayListener(displayListener)
