@@ -110,6 +110,7 @@ class PublicTrialController extends Controller
             ->all();
 
         $hasOriginal = $archive->file($base, 'source/video.mp4') !== null
+            || in_array('video', $r2Types, true)
             || in_array('original_video', $r2Types, true);
 
         $hasNarration = false;
@@ -161,19 +162,19 @@ class PublicTrialController extends Controller
         $revision = $clip->revisions()->where('hash', $clip->active_hash)->firstOrFail();
         $base = $archive->base($clip->user_id, $clip->uuid);
 
-        $r2AssetType = match ($artifact) {
-            'original' => 'original_video',
-            'narration' => 'narration_video',
-            'imu' => 'imu_csv',
-            'frame_timestamps' => 'frame_timestamps_csv',
-            'manifest' => 'manifest_json',
-            default => null,
+        $r2AssetTypes = match ($artifact) {
+            'original' => ['video', 'original_video'],
+            'narration' => ['narration_video'],
+            'imu' => ['imu_csv'],
+            'frame_timestamps' => ['frame_timestamps_csv'],
+            'manifest' => ['manifest_json'],
+            default => [],
         };
 
-        if ($r2AssetType !== null) {
+        if ($r2AssetTypes !== []) {
             $r2Asset = ClipAsset::query()
                 ->where('clip_revision_id', $revision->id)
-                ->where('asset_type', $r2AssetType)
+                ->whereIn('asset_type', $r2AssetTypes)
                 ->where('storage_disk', 'r2')
                 ->first();
 
@@ -295,7 +296,7 @@ class PublicTrialController extends Controller
         $r2Assets = ClipAsset::query()
             ->where('clip_revision_id', $revision->id)
             ->where('storage_disk', 'r2')
-            ->whereIn('asset_type', ['original_video', 'narration_video', 'imu_csv', 'frame_timestamps_csv', 'manifest_json'])
+            ->whereIn('asset_type', ['video', 'original_video', 'narration_video', 'imu_csv', 'frame_timestamps_csv', 'manifest_json'])
             ->get();
 
         if ($r2Assets->isNotEmpty()) {

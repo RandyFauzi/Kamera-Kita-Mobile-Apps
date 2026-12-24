@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\AdminUser;
 use App\Models\Clip;
+use App\Models\ClipAsset;
 use App\Models\ClipRevision;
 use App\Models\QcReview;
 use App\Models\User;
@@ -50,12 +51,14 @@ class PublicTrialPortalTest extends TestCase
             ->assertDontSee('secret-worker@kamerakita.test')
             ->assertDontSee('secret-admin@kamerakita.test');
 
-        // Show page works for approved clip without PII
+        // Show page works for approved clip without PII and renders R2 video player
         $this->get("/trial/{$approved->uuid}")
             ->assertOk()
             ->assertHeader('X-Robots-Tag', 'noindex, nofollow, noarchive')
             ->assertSee('Drawing')
             ->assertSee('3.3')
+            ->assertSee('<video', false)
+            ->assertDontSee('Video sampel ini belum tersedia di arsip.')
             ->assertDontSee('Secret Contributor Name')
             ->assertDontSee('secret-worker@kamerakita.test')
             ->assertDontSee('secret-admin@kamerakita.test');
@@ -116,6 +119,16 @@ class PublicTrialPortalTest extends TestCase
             'task_name' => $taskName,
             'narrated' => false,
             'imu_status' => 'valid',
+        ]);
+
+        ClipAsset::create([
+            'clip_revision_id' => $revision->id,
+            'asset_type' => 'video',
+            'storage_disk' => 'r2',
+            'object_key' => "clips/{$owner->id}/{$uuid}/video.mp4",
+            'size_bytes' => 20480,
+            'sha256' => $hash,
+            'created_at' => now(),
         ]);
 
         if ($decision !== null) {
