@@ -12,8 +12,6 @@ use Illuminate\Support\Facades\Route;
 
 Route::get('/', [PublicAgentController::class, 'home'])->name('home');
 Route::get('/about', [PublicAgentController::class, 'about'])->name('public.about');
-Route::get('/contact', [PublicAgentController::class, 'contact'])->name('public.contact');
-Route::get('/terms', [PublicAgentController::class, 'terms'])->name('public.terms');
 Route::get('/sitemap.xml', [PublicAgentController::class, 'sitemap'])->name('public.sitemap');
 Route::get('/llms.txt', [PublicAgentController::class, 'llmsTxt'])->name('public.llms');
 Route::get('/.well-known/mcp/server-card.json', [PublicAgentController::class, 'serverCard'])->name('public.mcp-card');
