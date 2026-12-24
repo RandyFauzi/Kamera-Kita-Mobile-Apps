@@ -16,10 +16,12 @@ import 'notification_settings.dart';
 import 'onboarding_screen.dart';
 import 'upload_queue.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  ApiClient.instance.restoreSession();
-  ContributorProfileRepository.load();
+  await Future.wait([
+    ApiClient.instance.restoreSession(),
+    ContributorProfileRepository.load(),
+  ]);
   LanguageRepository.fetchPreferredLanguage();
   NotificationRepository.fetchPreferences();
   LegalRepository.fetchConsentStatus();

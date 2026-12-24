@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -88,21 +89,24 @@ class ApiClient {
       userNotifier.value = rawUser is Map
           ? Map<String, dynamic>.from(rawUser)
           : null;
-      await PusherService.instance.connectIfAuthenticated();
-      if (client != null || !kIsWeb) {
-        // Best-effort refresh user profile in background.
-        try {
-          final res = await (client ?? dio).get<dynamic>('/mobile/me');
-          if (res.data is Map && res.data['user'] is Map) {
-            userNotifier.value = Map<String, dynamic>.from(
-              res.data['user'] as Map,
-            );
-            await _persistSession();
-          }
-        } catch (_) {}
-      }
+      unawaited(_refreshSessionInBackground(client: client));
     } catch (_) {
       // Ignore in widget tests without native handler.
+    }
+  }
+
+  Future<void> _refreshSessionInBackground({Dio? client}) async {
+    try {
+      await PusherService.instance.connectIfAuthenticated();
+      final res = await (client ?? dio).get<dynamic>('/mobile/me');
+      if (res.data is Map && res.data['user'] is Map) {
+        userNotifier.value = Map<String, dynamic>.from(
+          res.data['user'] as Map,
+        );
+        await _persistSession();
+      }
+    } catch (_) {
+      // Keep cached session usable offline; 401 is handled by interceptor.
     }
   }
 
