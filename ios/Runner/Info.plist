@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Kamerakita Mobile</string>
+	<string>Kamera Kita</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -47,6 +47,12 @@
 			</array>
 		</dict>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Kamera Kita membutuhkan akses kamera untuk merekam video tugas kerja dan mendeteksi posisi tangan.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Kamera Kita membutuhkan akses mikrofon untuk merekam audio selama sesi tugas dan narasi.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>Kamera Kita membutuhkan sensor akselerometer dan giroskop (IMU) untuk sinkronisasi data gerak selama perekaman.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>

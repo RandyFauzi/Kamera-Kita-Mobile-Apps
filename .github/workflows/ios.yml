@@ -1,0 +1,32 @@
+name: iOS Build Check
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - codex/mobile-admin
+    paths:
+      - 'lib/**'
+      - 'ios/**'
+      - 'pubspec.yaml'
+      - '.github/workflows/ios.yml'
+
+jobs:
+  build-ios-no-codesign:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter test
+      - run: |
+          cd ios
+          pod install --repo-update
+      - run: flutter build ios --release --no-codesign
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kamerakita-ios-unsigned
+          path: build/ios/iphoneos/Runner.app
