@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\AdminUser;
 use App\Models\Clip;
 use App\Models\ClipAsset;
+use App\Models\ClipRevision;
 use App\Models\QcReview;
 use App\Models\User;
 use App\Services\AdminAudit;
@@ -15,13 +17,17 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 use JsonException;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Throwable;
 use ZipArchive;
 
 class AdminClipController extends Controller
@@ -467,6 +473,144 @@ class AdminClipController extends Controller
         }, 3);
 
         return redirect()->route('admin.clips.show', ['clip' => $clip, 'revisi' => $hash])->with('status', 'Keputusan QC tersimpan.');
+    }
+
+    public function destroy(Request $request, Clip $clip, AdminAudit $audit, R2StorageService $r2): RedirectResponse
+    {
+        Gate::authorize('delete', $clip);
+
+        $result = $this->deleteClipWithStorage($clip, $request->user('admin'), $audit, $r2);
+
+        $message = 'Rekaman berhasil dihapus dari database dan penyimpanan lokal';
+        if ($result['r2_deleted'] > 0) {
+            $message .= " ({$result['r2_deleted']} objek R2 dihapus)";
+        }
+        $message .= '.';
+        if ($result['r2_failed'] > 0) {
+            $message .= " Peringatan: {$result['r2_failed']} objek R2 gagal dihapus dan tercatat di log.";
+        }
+
+        return redirect()->route('admin.clips')->with('status', $message);
+    }
+
+    public function bulkDestroy(Request $request, AdminAudit $audit, R2StorageService $r2): RedirectResponse
+    {
+        Gate::authorize('deleteAny', Clip::class);
+
+        $data = $request->validate([
+            'clip_ids' => 'required|array|min:1|max:50',
+            'clip_ids.*' => 'integer|min:1',
+        ], [
+            'clip_ids.required' => 'Pilih minimal satu rekaman untuk dihapus.',
+            'clip_ids.min' => 'Pilih minimal satu rekaman untuk dihapus.',
+            'clip_ids.max' => 'Maksimal 50 rekaman dapat dihapus sekaligus.',
+        ]);
+
+        $clips = Clip::query()->whereIn('id', $data['clip_ids'])->get();
+        if ($clips->isEmpty()) {
+            return redirect()->route('admin.clips')->withErrors(['clip_ids' => 'Rekaman terpilih tidak ditemukan.']);
+        }
+
+        $deletedCount = 0;
+        $r2Deleted = 0;
+        $r2Failed = 0;
+
+        foreach ($clips as $clip) {
+            $res = $this->deleteClipWithStorage($clip, $request->user('admin'), $audit, $r2);
+            $deletedCount++;
+            $r2Deleted += $res['r2_deleted'];
+            $r2Failed += $res['r2_failed'];
+        }
+
+        $message = "{$deletedCount} rekaman berhasil dihapus";
+        if ($r2Deleted > 0) {
+            $message .= " ({$r2Deleted} objek R2 dibersihkan)";
+        }
+        $message .= '.';
+        if ($r2Failed > 0) {
+            $message .= " Peringatan: {$r2Failed} objek R2 gagal dihapus dan tercatat di log.";
+        }
+
+        return redirect()->route('admin.clips')->with('status', $message);
+    }
+
+    /**
+     * @return array{r2_deleted:int, r2_failed:int, local_deleted:bool}
+     */
+    private function deleteClipWithStorage(Clip $clip, AdminUser $admin, AdminAudit $audit, R2StorageService $r2): array
+    {
+        $clipId = $clip->id;
+        $ownerId = $clip->user_id;
+        $clipUuid = $clip->uuid;
+        $revisionIds = $clip->revisions()->pluck('id')->all();
+
+        $r2Keys = $revisionIds !== []
+            ? ClipAsset::query()
+                ->whereIn('clip_revision_id', $revisionIds)
+                ->where('storage_disk', 'r2')
+                ->pluck('object_key')
+                ->filter(fn ($key): bool => is_string($key) && $key !== '')
+                ->unique()
+                ->values()
+                ->all()
+            : [];
+
+        DB::transaction(function () use ($clip, $clipId, $ownerId, $clipUuid, $revisionIds, $r2Keys, $admin, $audit): void {
+            if ($revisionIds !== []) {
+                QcReview::query()->whereIn('clip_revision_id', $revisionIds)->delete();
+                ClipAsset::query()->whereIn('clip_revision_id', $revisionIds)->delete();
+                ClipRevision::query()->whereIn('id', $revisionIds)->delete();
+            }
+
+            $clip->delete();
+
+            $audit->record($admin, 'clip.deleted', 'clip', $clipId, [
+                'uuid' => $clipUuid,
+                'owner_id' => $ownerId,
+                'revisions_count' => count($revisionIds),
+                'r2_objects_count' => count($r2Keys),
+            ]);
+        }, 3);
+
+        $r2Deleted = 0;
+        $r2Failed = 0;
+
+        if ($r2Keys !== [] && $r2->isConfigured()) {
+            foreach ($r2Keys as $key) {
+                try {
+                    if ($r2->deleteObject($key)) {
+                        $r2Deleted++;
+                    } else {
+                        $r2Failed++;
+                        Log::warning('Failed to delete R2 object for deleted clip', [
+                            'clip_id' => $clipId,
+                            'object_key' => $key,
+                        ]);
+                    }
+                } catch (Throwable $e) {
+                    $r2Failed++;
+                    Log::warning('Exception while deleting R2 object for deleted clip', [
+                        'clip_id' => $clipId,
+                        'object_key' => $key,
+                        'error' => $e->getMessage(),
+                    ]);
+                }
+            }
+        }
+
+        $localDeleted = false;
+        if (preg_match('/^[a-f0-9-]{8,64}$/i', (string) $clipUuid) === 1) {
+            $localDir = Storage::disk('local')->path("clips/{$ownerId}/{$clipUuid}");
+            if (File::isDirectory($localDir)) {
+                $localDeleted = File::deleteDirectory($localDir);
+            }
+        }
+
+        return [
+            'r2_deleted' => $r2Deleted,
+            'r2_failed' => $r2Failed,
+            'local_deleted' => $localDeleted,
+        ];
     }
 
     private function validateFilters(Request $request): array

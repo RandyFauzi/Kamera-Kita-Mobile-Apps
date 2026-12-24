@@ -470,3 +470,7 @@ summary { cursor: pointer; font-weight: 650; min-height: 38px; }
 .kk-history-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; font-size: .76rem; }
 .kk-history-by { font-size: .8rem; color: var(--muted); font-weight: 500; overflow-wrap: anywhere; }
 .kk-history-note { margin: .2rem 0 0; font-size: .86rem; color: var(--ink); line-height: 1.45; }
+
+/* Danger action button */
+.button.danger, button.danger { background: #fff; color: #b91c1c; border-color: #fecaca; }
+.button.danger:hover, button.danger:hover { background: #fef2f2; border-color: #f87171; color: #991b1b; }
