@@ -184,7 +184,7 @@ class ProfileDashboard extends StatelessWidget {
       builder: (ctx) => AlertDialog(
         title: const Text('Ringkasan Jam Perekaman'),
         content: const Text(
-          'Jam produksi dan jam disetujui dihitung dari rekaman Pilot 1618 yang lolos pemeriksaan teknis (1080p, 30/60 FPS konstan, IMU lengkap) serta tinjauan server.',
+          'Jam produksi dan jam disetujui dihitung dari rekaman KameraKita yang lolos pemeriksaan teknis (1080p, 30/60 FPS konstan, IMU lengkap) serta tinjauan server.',
         ),
         actions: [
           FilledButton(
@@ -248,7 +248,7 @@ class ProfileDashboard extends StatelessWidget {
               padding: const EdgeInsets.only(right: 16),
               child: CircleHeaderButton(
                 icon: Icons.cloud_upload_rounded,
-                tooltip: 'Portal Admin Pilot 1618',
+                tooltip: 'Portal Admin KameraKita',
                 onPressed: onOpenPortal,
               ),
             ),
@@ -676,7 +676,7 @@ class _UploadsTabState extends State<UploadsTab> {
                     ),
                   ),
                   title: const Text(
-                    'Batch pilot 1618',
+                    'Batch KameraKita',
                     style: TextStyle(fontWeight: FontWeight.w700),
                   ),
                   subtitle: const Text(

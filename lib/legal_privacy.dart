@@ -197,7 +197,7 @@ class _TermsOfUseScreenState extends State<TermsOfUseScreen> {
                                 ),
                                 SizedBox(height: 10),
                                 Text(
-                                  'Ringkasan ini menyoroti poin utama kontribusi data KameraKita AI (Pilot 1618). Ketentuan penuh tetap berlaku.',
+                                  'Ringkasan ini menyoroti poin utama kontribusi data KameraKita AI. Ketentuan penuh tetap berlaku.',
                                   style: TextStyle(
                                     fontSize: 13.5,
                                     color: brandMuted,
@@ -436,7 +436,7 @@ class _PrivacyChoicesScreenState extends State<PrivacyChoicesScreen> {
                                 ),
                                 SizedBox(height: 6),
                                 Text(
-                                  'KameraKita AI (Tim Pengumpulan Data Pilot 1618) · privacy@kamerakita.ai\nData disimpan terenkripsi lokal, ditandatangani dengan Android Keystore ES256, dan Anda berhak menarik persetujuan untuk perekaman berikutnya kapan saja.',
+                                  'KameraKita AI · privacy@kamerakita.ai\nData disimpan terenkripsi lokal, ditandatangani dengan Android Keystore ES256, dan Anda berhak menarik persetujuan untuk perekaman berikutnya kapan saja.',
                                   style: TextStyle(
                                     fontSize: 13.5,
                                     color: brandMuted,

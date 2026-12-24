@@ -709,7 +709,7 @@ class SettingsScreen extends StatelessWidget {
                         color: brandBlue,
                       ),
                       title: const Text(
-                        'Portal Admin Pilot 1618',
+                        'Portal Admin KameraKita',
                         style: TextStyle(fontWeight: FontWeight.w600),
                       ),
                       trailing: const Icon(
@@ -732,7 +732,7 @@ class SettingsScreen extends StatelessWidget {
                         style: TextStyle(fontWeight: FontWeight.w600),
                       ),
                       subtitle: const Text(
-                        'Chat langsung & pusat bantuan Pilot 1618',
+                        'Chat langsung & pusat bantuan KameraKita',
                         style: TextStyle(fontSize: 12.5, color: brandMuted),
                       ),
                       trailing: const Icon(
@@ -754,7 +754,7 @@ class SettingsScreen extends StatelessWidget {
                         color: brandDeepBlue,
                       ),
                       title: Text(
-                        'Versi Pilot 1618 · Schema V3.2',
+                        'Versi KameraKita AI · Schema V3.2',
                         style: TextStyle(fontWeight: FontWeight.w600),
                       ),
                       subtitle: Text(

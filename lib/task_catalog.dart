@@ -41,7 +41,7 @@ class TaskDefinition {
       estimatedMinutes: (json['estimated_minutes'] as num?)?.toInt() ?? 10,
       maxDurationMinutes:
           (json['max_duration_minutes'] as num?)?.toInt() ?? 20,
-      teamName: (json['team_name'] ?? 'Pilot 1618 · KameraKita AI').toString(),
+      teamName: (json['team_name'] ?? 'KameraKita AI').toString(),
       domain: json['domain']?.toString(),
       description: json['description']?.toString(),
       videoPreviewUrl: json['video_preview_url'] as String?,
@@ -210,7 +210,7 @@ class TaskCatalogRepository {
             category: entry.key,
             estimatedMinutes: guide?.$1 ?? 10,
             maxDurationMinutes: 20,
-            teamName: 'Pilot 1618 · KameraKita AI',
+            teamName: 'KameraKita AI',
             steps: guide?.$2 ??
                 [
                   'Siapkan peralatan dan bahan untuk $activity di area kerja',

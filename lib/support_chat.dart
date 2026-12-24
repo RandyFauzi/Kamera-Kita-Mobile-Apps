@@ -40,7 +40,7 @@ const List<SupportFaqItem> supportFaqItems = [
   SupportFaqItem(
     question: 'Kenapa rekaman wajib 1080p landscape dan 30/60 FPS konstan?',
     answer:
-        'Model computer vision Pilot 1618 membutuhkan resolusi Full HD horizontal dan frame rate stabil agar gerakan tangan serta alat kerja dapat dianotasi secara akurat.',
+        'Model computer vision KameraKita membutuhkan resolusi Full HD horizontal dan frame rate stabil agar gerakan tangan serta alat kerja dapat dianotasi secara akurat.',
   ),
   SupportFaqItem(
     question: 'Bagaimana jika cek IMU gagal sebelum membuka kamera?',
@@ -148,7 +148,7 @@ class SupportRepository {
       return 'Untuk kendala IMU, letakkan ponsel stabil selama 2 detik lalu tekan "Cek ulang IMU". Pastikan izin sensor gerak aktif.';
     }
     if (lower.contains('upload') || lower.contains('unggah')) {
-      return 'Klip yang lolos QC lokal dapat diunggah melalui tab Riwayat atau Portal Admin Pilot 1618 saat koneksi stabil.';
+      return 'Klip yang lolos QC lokal dapat diunggah melalui tab Riwayat atau Portal Admin KameraKita saat koneksi stabil.';
     }
     if (lower.contains('qc') || lower.contains('tolak')) {
       return 'Pastikan orientasi landscape 1080p, FPS konstan, kedua tangan terlihat, dan tidak ada wajah atau anak di bawah 18 tahun.';

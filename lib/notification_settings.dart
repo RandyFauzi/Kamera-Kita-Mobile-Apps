@@ -238,7 +238,7 @@ class _NotificationSettingsScreenState
                     _NotificationToggleCard(
                       title: 'Ringkasan Produksi & Insentif',
                       subtitle:
-                          'Laporan jam rekaman disetujui dan pembaruan pencairan Pilot 1618',
+                          'Laporan jam rekaman disetujui dan pembaruan pencairan KameraKita',
                       value: prefs.emailSummaryAndPayout,
                       onChanged: (v) => NotificationRepository.updatePreferences(
                         prefs.copyWith(emailSummaryAndPayout: v),

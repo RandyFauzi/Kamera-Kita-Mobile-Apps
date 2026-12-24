@@ -140,7 +140,7 @@ class _CaptureTasksState extends State<CaptureTasks>
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Tugas Hari Ini · Pilot 1618'),
+        title: const Text('Tugas Hari Ini · KameraKita AI'),
         content: const Text(
           'Pilih tugas yang ingin direkam untuk melihat langkah & larangan, ikuti panduan SOP pra-rekam, lengkapi metadata, lalu cek sensor IMU sebelum membuka kamera.',
         ),

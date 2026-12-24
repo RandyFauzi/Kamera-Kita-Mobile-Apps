@@ -52,13 +52,13 @@ void main() {
     );
     expect(find.text('Aplikasi & Keamanan'), findsOneWidget);
     await tester.scrollUntilVisible(
-      find.text('Versi Pilot 1618 · Schema V3.2'),
+      find.text('Versi KameraKita AI · Schema V3.2'),
       200,
       scrollable: settingsList,
     );
-    expect(find.text('Versi Pilot 1618 · Schema V3.2'), findsOneWidget);
+    expect(find.text('Versi KameraKita AI · Schema V3.2'), findsOneWidget);
 
-    await tester.tap(find.text('Portal Admin Pilot 1618'));
+    await tester.tap(find.text('Portal Admin KameraKita'));
     await tester.pumpAndSettle();
     expect(openPilotArgs, ['https://mobile.kamerakita.com/admin']);
   });
@@ -150,7 +150,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Portal Admin Pilot 1618'));
+    await tester.tap(find.byTooltip('Portal Admin KameraKita'));
     await tester.pumpAndSettle();
 
     expect(openPilotArgs, ['https://mobile.kamerakita.com/admin']);
