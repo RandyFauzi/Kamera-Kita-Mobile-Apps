@@ -5,7 +5,11 @@
 <table class="data">
     <thead>
         <tr>
-            @if($selectable)<th scope="col" class="col-check"><span class="skip">Pilih</span></th>@endif
+            @if($selectable)
+            <th scope="col" class="col-check">
+                <input type="checkbox" data-select-all="clip_ids[]" aria-label="Pilih semua rekaman">
+            </th>
+            @endif
             <th scope="col">Tugas &amp; Klip</th>
             <th scope="col">Kontributor</th>
             <th scope="col">Masuk (WITA)</th>
@@ -52,8 +56,8 @@
                 <span class="mobile-label">CSV IMU</span>
                 @include('admin.partials.imu', ['imuStatus' => $item->imu_status])
             </td>
-            <td class="col-action">
-                <a class="button btn-sm" href="{{ route('admin.clips.show', $item) }}">Tinjau →</a>
+            <td class="col-action nowrap">
+                <a class="button btn-sm nowrap" href="{{ route('admin.clips.show', $item) }}">Tinjau &rarr;</a>
             </td>
         </tr>
     @endforeach
