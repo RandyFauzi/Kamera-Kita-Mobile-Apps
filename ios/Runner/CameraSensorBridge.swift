@@ -40,6 +40,7 @@ final class CameraPlatformView: NSObject, FlutterPlatformView {
     self.previewView = CameraPreviewView(frame: frame)
     super.init()
     self.previewView.backgroundColor = .black
+    self.previewView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     self.previewView.previewLayer.videoGravity = .resizeAspect
     bridge?.attachPreviewLayer(self.previewView.previewLayer)
   }
@@ -195,7 +196,7 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
 
   private func updateOrientationState() {
     let orientation = UIDevice.current.orientation
-    let mapped: String
+    var mapped: String?
     switch orientation {
     case .landscapeLeft:
       mapped = "LANDSCAPE_LEFT"
@@ -204,13 +205,25 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
     case .portrait, .portraitUpsideDown:
       mapped = "PORTRAIT"
     default:
-      return
+      if let iface = UIApplication.shared.connectedScenes
+        .compactMap({ $0 as? UIWindowScene })
+        .first?.interfaceOrientation {
+        switch iface {
+        case .landscapeRight:
+          mapped = "LANDSCAPE_LEFT"
+        case .landscapeLeft:
+          mapped = "LANDSCAPE_RIGHT"
+        default:
+          mapped = "PORTRAIT"
+        }
+      }
     }
-    if mapped != currentOrientation {
-      currentOrientation = mapped
+    guard let nextOrientation = mapped else { return }
+    if nextOrientation != currentOrientation {
+      currentOrientation = nextOrientation
       DispatchQueue.main.async { [weak self] in
         guard let self = self else { return }
-        self.orientationSink?(mapped)
+        self.orientationSink?(nextOrientation)
         self.syncPreviewConnectionOrientation()
       }
     }
@@ -258,6 +271,17 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
     switch call.method {
     case "startCamera":
       startCamera(result: result)
+    case "stopPreview":
+      sessionQueue.async { [weak self] in
+        guard let self = self else { return }
+        if !self.isRecording && self.session.isRunning {
+          self.session.stopRunning()
+        }
+      }
+      DispatchQueue.main.async {
+        UIApplication.shared.isIdleTimerDisabled = false
+      }
+      result(nil)
     case "switchLens":
       let args = call.arguments as? [String: Any]
       let wide = (args?["wide"] as? Bool) ?? true

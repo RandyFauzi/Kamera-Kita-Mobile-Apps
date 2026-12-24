@@ -631,6 +631,9 @@ class _RecordTabState extends State<RecordTab> {
     _perceptionSub?.cancel();
     monitor?.cancel();
     subscription?.cancel();
+    if (defaultTargetPlatform == TargetPlatform.iOS && !recording) {
+      _camera.invokeMethod<void>('stopPreview').catchError((Object _) {});
+    }
     super.dispose();
   }
 
@@ -870,6 +873,13 @@ class _RecordTabState extends State<RecordTab> {
                           (_) => startPreview(),
                         )
                         ..create(),
+                )
+              else if (defaultTargetPlatform == TargetPlatform.iOS)
+                UiKitView(
+                  viewType: type,
+                  layoutDirection: TextDirection.ltr,
+                  creationParamsCodec: const StandardMessageCodec(),
+                  onPlatformViewCreated: (_) => startPreview(),
                 ),
               SafeArea(
                 child: isLandscapeUi
