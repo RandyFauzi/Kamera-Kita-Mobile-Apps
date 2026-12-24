@@ -275,6 +275,11 @@ class ProfileDashboard extends StatelessWidget {
                       currentUser: currentUser,
                       serverSnapshot: server,
                     );
+                    final mergedClips = AccountClipHistory.mergeLocalAndServer(
+                      localClips: rawLocalClips,
+                      serverSnapshot: server,
+                      currentUser: currentUser,
+                    );
                     var localOnlyMs = 0;
                     var localUploadedMs = 0;
                     var localRejectedMs = 0;
@@ -547,9 +552,9 @@ class ProfileDashboard extends StatelessWidget {
                                         ),
                                         const SizedBox(height: 6),
                                         Text(
-                                          clips.isEmpty
+                                          mergedClips.isEmpty
                                               ? '—'
-                                              : '${clips.length} klip',
+                                              : '${mergedClips.length} klip',
                                           style: const TextStyle(
                                             fontSize: 26,
                                             fontWeight: FontWeight.w800,
@@ -558,7 +563,7 @@ class ProfileDashboard extends StatelessWidget {
                                         ),
                                         const SizedBox(height: 4),
                                         Text(
-                                          clips.isEmpty
+                                          mergedClips.isEmpty
                                               ? 'Rekam tugas untuk membukanya'
                                               : 'Ketuk untuk lihat riwayat & QC',
                                           style: const TextStyle(

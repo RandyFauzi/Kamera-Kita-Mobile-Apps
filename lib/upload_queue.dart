@@ -119,7 +119,9 @@ class AccountClipHistory {
     if (id.isNotEmpty && serverSnapshot.byId.containsKey(id)) {
       return true;
     }
-    if (clip['uploaded'] == true && serverSnapshot.fetchedFromServer) {
+    // When logged in, never leak untagged legacy clips from previous accounts
+    // unless the server confirms ownership for this user.
+    if (currentId != null || currentEmail != null) {
       return false;
     }
     return true;

@@ -37,7 +37,7 @@ void main() {
       expect(mergedForB.first['is_local'], true);
     });
 
-    test('hides legacy uploaded clips that do not belong to current account server history', () {
+    test('hides legacy clips (uploaded or draft) that do not belong to current account server history', () {
       final legacyLocalClips = [
         {
           'id': 'legacy-uploaded-by-a',
@@ -46,6 +46,14 @@ void main() {
           'task': 'Drawing',
           'duration_ms': 440000,
           'uploaded': true,
+        },
+        {
+          'id': 'legacy-draft-by-a',
+          'time': 6000,
+          'directory': '/clips/legacy-draft-by-a',
+          'task': 'Drawing',
+          'duration_ms': 10000,
+          'uploaded': false,
         },
       ];
 
