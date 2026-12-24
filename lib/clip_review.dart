@@ -80,7 +80,7 @@ class ClipReview extends StatefulWidget {
 }
 
 class _ClipReviewState extends State<ClipReview> {
-  Map<String, dynamic> metadata = {}, review = {}, specs = {};
+  Map<String, dynamic> metadata = {}, review = {}, specs = {}, manifest = {};
   Map<String, dynamic> narrations = {};
   String? version;
   Map get selected => narrations[version] ?? {};
@@ -131,6 +131,7 @@ class _ClipReviewState extends State<ClipReview> {
       read('metadata.json'),
       read('review.json'),
       read('narrations.json'),
+      read('manifest.json'),
       listConsent(),
       loadSpecs(),
     ]);
@@ -138,6 +139,7 @@ class _ClipReviewState extends State<ClipReview> {
     metadata = results[1] as Map<String, dynamic>;
     review = results[2] as Map<String, dynamic>;
     final saved = results[3] as Map<String, dynamic>;
+    manifest = results[4] as Map<String, dynamic>;
     narrations = Map<String, dynamic>.from(saved['versions'] ?? {});
     version = saved['active'];
   }
@@ -334,6 +336,167 @@ class _ClipReviewState extends State<ClipReview> {
     );
   }
 
+  Widget _buildTelemetryQualityCard() {
+    final quality = manifest['quality'] is Map
+        ? Map<String, dynamic>.from(manifest['quality'] as Map)
+        : const <String, dynamic>{};
+    final sync = manifest['sync'] is Map
+        ? Map<String, dynamic>.from(manifest['sync'] as Map)
+        : const <String, dynamic>{};
+    final camera = manifest['camera'] is Map
+        ? Map<String, dynamic>.from(manifest['camera'] as Map)
+        : const <String, dynamic>{};
+    if (quality.isEmpty && sync.isEmpty && camera.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    final handRatio = (quality['hand_in_frame_ratio'] as num?)?.toDouble();
+    final handPct = handRatio != null ? (handRatio * 100).round() : null;
+    final lowHands = handRatio != null &&
+        ((quality['hand_frames_analyzed'] as num?)?.toInt() ?? 0) > 0 &&
+        handRatio < 0.30;
+    final faceDetected = quality['face_pii_detected'] == true;
+    final faceFrames = (quality['face_frames_detected'] as num?)?.toInt() ?? 0;
+    final blurMean = (quality['blur_score_mean'] as num?)?.toDouble();
+    final lowSharpness = blurMean != null && blurMean > 0 && blurMean < 40.0;
+    final offsetMs = (sync['start_offset_ms'] as num?)?.toDouble();
+    final mount = camera['mount']?.toString();
+    final lens = camera['lens']?.toString();
+
+    return _sectionCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.analytics_outlined, size: 19, color: brandBlue),
+              SizedBox(width: 8),
+              Text(
+                'Kualitas & Telemetry AI',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  color: brandInk,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (handPct != null)
+                _telemetryChip(
+                  label: 'Tangan di bingkai: $handPct%',
+                  color: lowHands
+                      ? const Color(0xFFB45309)
+                      : const Color(0xFF15803D),
+                  bg: lowHands
+                      ? const Color(0xFFFEF3C7)
+                      : const Color(0xFFDCFCE7),
+                ),
+              if (blurMean != null && blurMean > 0)
+                _telemetryChip(
+                  label: 'Ketajaman: ${blurMean.toStringAsFixed(0)}',
+                  color: lowSharpness
+                      ? const Color(0xFFB45309)
+                      : const Color(0xFF0369A1),
+                  bg: lowSharpness
+                      ? const Color(0xFFFEF3C7)
+                      : const Color(0xFFE0F2FE),
+                ),
+              _telemetryChip(
+                label: faceDetected
+                    ? 'Wajah terdeteksi ($faceFrames frame)'
+                    : 'Privasi wajah aman',
+                color: faceDetected
+                    ? const Color(0xFFB91C1C)
+                    : const Color(0xFF15803D),
+                bg: faceDetected
+                    ? const Color(0xFFFEE2E2)
+                    : const Color(0xFFDCFCE7),
+              ),
+              if (offsetMs != null)
+                _telemetryChip(
+                  label: 'Sync IMU: ${offsetMs.toStringAsFixed(1)} ms',
+                  color: brandInk,
+                  bg: brandSurfaceSoft,
+                ),
+              if (mount != null || lens != null)
+                _telemetryChip(
+                  label: [
+                    if (mount != null) mount,
+                    if (lens != null) lens,
+                  ].join(' · '),
+                  color: brandInk,
+                  bg: brandSurfaceSoft,
+                ),
+            ],
+          ),
+          if (lowHands) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFFBEB),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFFDE68A)),
+              ),
+              child: const Text(
+                'Peringatan QC: Tangan terlihat kurang dari 30% durasi rekaman. Pertimbangkan merekam ulang agar tidak ditolak.',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: Color(0xFF92400E),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+          if (faceDetected) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF2F2),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFFECACA)),
+              ),
+              child: const Text(
+                'Privasi PII: Terdeteksi wajah dalam rekaman. Pastikan persetujuan (consent) tersedia atau rekam ulang tanpa wajah.',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: Color(0xFF991B1B),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _telemetryChip({
+    required String label,
+    required Color color,
+    required Color bg,
+  }) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+    decoration: BoxDecoration(
+      color: bg,
+      borderRadius: BorderRadius.circular(999),
+    ),
+    child: Text(
+      label,
+      style: TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w700,
+        color: color,
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final qcPass = status == 'Lolos pemeriksaan lokal';
@@ -520,6 +683,7 @@ class _ClipReviewState extends State<ClipReview> {
                               ],
                             ),
                           ),
+                          _buildTelemetryQualityCard(),
 
                           // 2. IMU & Technical Specs Card
                           _sectionCard(

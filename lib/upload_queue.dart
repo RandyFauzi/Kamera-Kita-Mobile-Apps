@@ -445,6 +445,10 @@ class UploadQueueManager {
           prepared?['video_path'] as String? ?? file('video.mp4').path;
       final imuPath = prepared?['imu_path'] as String?;
       final imuFile = imuPath != null ? File(imuPath) : file('imu.csv');
+      final frameTsPath = prepared?['frame_timestamps_path'] as String?;
+      final frameTsFile = frameTsPath != null
+          ? File(frameTsPath)
+          : file('frame_timestamps.csv');
 
       List<File> consents = consentFiles ?? [];
       if (consents.isEmpty && rev['other_people'] == true) {
@@ -548,6 +552,8 @@ class UploadQueueManager {
             },
             if (await imuFile.exists())
               'sensor': await MultipartFile.fromFile(imuFile.path),
+            if (await frameTsFile.exists())
+              'frame_timestamps': await MultipartFile.fromFile(frameTsFile.path),
             if (await file('manifest.json').exists())
               'manifest': await MultipartFile.fromFile(
                 file('manifest.json').path,

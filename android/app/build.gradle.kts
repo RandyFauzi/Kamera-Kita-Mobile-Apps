@@ -88,4 +88,7 @@ dependencies {
     
     // MediaPipe Hand Tracking (Sangat Akurat)
     implementation("com.google.mediapipe:tasks-vision:0.10.14")
+
+    // On-device Fast Face PII Detection (~1 FPS)
+    implementation("com.google.mlkit:face-detection:16.1.7")
 }

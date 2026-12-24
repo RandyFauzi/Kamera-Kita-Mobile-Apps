@@ -879,13 +879,17 @@ class MainActivity : FlutterActivity() {
                     dir.mkdirs()
                     val tempVideo = File(dir, "recording.partial.mp4")
                     val csv = File(dir, "imu.csv")
+                    val frameTsCsv = File(dir, "frame_timestamps.csv")
                     var started = false
                     try {
                         val task = requireNotNull(call.argument<Map<String, Any>>("metadata"))
-                        val json = JSONObject(task).put("device", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
+                        val mountValue = (task["mount"] as? String)?.trim()?.ifEmpty { null } ?: "head_mount"
+                        val json = JSONObject(task)
+                            .put("mount", mountValue)
+                            .put("device", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
                         File(dir, "metadata.json").writeText(json.toString())
                         sensorRecorder.startRecording(csv)
-                        handAnalyzer.startRecordingStats()
+                        handAnalyzer.startRecordingStats(frameTsCsv)
                         val sessionStartedAtNs = android.os.SystemClock.elapsedRealtimeNanos()
                         cameraManager.startRecording(tempVideo, rotation, {
                             started = true
@@ -897,35 +901,72 @@ class MainActivity : FlutterActivity() {
                             val handScore = handAnalyzer.stopRecordingStats()
 
                             if (error == null && videoFile != null) {
+                                val videoFirstPtsNs = (handScore["video_first_pts_ns"] as? Long) ?: 0L
+                                val videoLastPtsNs = (handScore["video_last_pts_ns"] as? Long) ?: 0L
+                                val videoFramesLogged = (handScore["video_frames_logged"] as? Int) ?: 0
+                                val imuFirstNs = (imuMeta["first_timestamp_ns"] as? Long) ?: sensorRecorder.imuStartedAtNs
+                                val imuLastNs = sensorRecorder.imuStoppedAtNs
+                                val startOffsetMs = if (videoFirstPtsNs > 0L && imuFirstNs > 0L) {
+                                    kotlin.math.round(((videoFirstPtsNs - imuFirstNs) / 1_000_000.0) * 100.0) / 100.0
+                                } else {
+                                    0.0
+                                }
 
-                                val sessionTiming = mapOf(
+                                val syncMeta = mapOf<String, Any?>(
+                                    "clock_source" to "elapsed_realtime_nanos",
+                                    "video_first_pts_ns" to videoFirstPtsNs,
+                                    "video_last_pts_ns" to videoLastPtsNs,
+                                    "imu_first_ns" to imuFirstNs,
+                                    "imu_last_ns" to imuLastNs,
+                                    "start_offset_ms" to startOffsetMs,
+                                    "video_frames_logged" to videoFramesLogged,
+                                )
+
+                                val sessionTiming = mapOf<String, Any?>(
                                     "session_id" to sessionId,
                                     "session_started_at_ns" to sessionStartedAtNs,
                                     "video_finalized_at_ns" to videoFinalizedAtNs,
                                     "video_duration_ns" to (stats?.recordedDurationNanos ?: 0L),
-                                    "video_first_frame_timestamp_ns" to null,
-                                    "video_timestamp_source" to "NOT_AVAILABLE",
+                                    "video_first_frame_timestamp_ns" to (if (videoFirstPtsNs > 0L) videoFirstPtsNs else null),
+                                    "video_timestamp_source" to (if (videoFirstPtsNs > 0L) "ELAPSED_REALTIME_NANOS" else "NOT_AVAILABLE"),
                                     "imu_started_at_ns" to sensorRecorder.imuStartedAtNs,
                                     "imu_stopped_at_ns" to sensorRecorder.imuStoppedAtNs
-                                ) as Map<String, Any?>
+                                )
 
-                                val camMeta = (mapOf(
+                                @Suppress("UNCHECKED_CAST")
+                                val qualityMeta = (handScore["quality"] as? Map<String, Any?>) ?: emptyMap()
+
+                                val calibList = cameraManager.actualIntrinsicsMap["intrinsics"] as? List<*>
+                                val fx = (calibList?.getOrNull(0) as? Number)?.toDouble()
+                                val fy = (calibList?.getOrNull(1) as? Number)?.toDouble()
+                                val cx = (calibList?.getOrNull(2) as? Number)?.toDouble()
+                                val cy = (calibList?.getOrNull(3) as? Number)?.toDouble()
+
+                                val camMeta = (mutableMapOf<String, Any?>(
+                                    "mount" to mountValue,
+                                    "lens" to (if (cameraManager.isUsingWide) "ultra_wide_0.5x" else "wide_1x"),
                                     "camera_id" to "0",
                                     "lens_facing" to "BACK",
                                     "sensor_orientation" to cameraManager.actualSensorOrientation,
-                                    "ois_available" to (cameraManager.isOisSupported ?: false)
-                                ) + cameraManager.actualIntrinsicsMap) as Map<String, Any?>
+                                    "ois_available" to (cameraManager.isOisSupported ?: false),
+                                    "intrinsics_source" to (if (fx != null) "camera2_intrinsic_calibration" else "camera2_focal_fallback"),
+                                ).apply {
+                                    if (fx != null) put("fx", fx)
+                                    if (fy != null) put("fy", fy)
+                                    if (cx != null) put("cx", cx)
+                                    if (cy != null) put("cy", cy)
+                                } + cameraManager.actualIntrinsicsMap)
 
-                                val capMeta = mapOf(
+                                val capMeta = mapOf<String, Any?>(
                                     "orientation_required" to "LANDSCAPE",
                                     "orientation_at_start" to initialOrientation,
                                     "resolution" to cameraManager.actualResolution,
                                     "fps_requested" to cameraManager.actualFpsRequested,
-                                    "fps_observed" to null, // Replaced fake FPS with null
+                                    "fps_observed" to null,
                                     "fps_observed_status" to "NOT_AVAILABLE",
-                                    "codec" to "HEVC",
+                                    "codec" to "H264",
                                     "perception" to handScore
-                                ) as Map<String, Any?>
+                                )
 
                                 // Phase 15: Run Heavy IO off Main Thread using lifecycle-bound CoroutineScope
                                 activityScope.launch(Dispatchers.IO) {
@@ -938,8 +979,21 @@ class MainActivity : FlutterActivity() {
                                         if (specs != null) {
                                             File(dir, "specs.json").writeText(JSONObject(specs).toString())
                                         }
+                                        val enrichedCamMeta = camMeta.toMutableMap().apply {
+                                            if (specs != null) {
+                                                put("width", specs["width"])
+                                                put("height", specs["height"])
+                                            }
+                                        }
                                         val finalPayload = episodeManager.finalizeEpisode(
-                                            saved, csv, sessionTiming, capMeta, camMeta, imuMeta
+                                            saved,
+                                            csv,
+                                            sessionTiming,
+                                            capMeta,
+                                            enrichedCamMeta,
+                                            imuMeta,
+                                            syncMeta,
+                                            qualityMeta,
                                         )
                                         val jsonStr = org.json.JSONObject(finalPayload).toString()
                                         File(dir, "manifest.json").writeText(jsonStr)

@@ -2,6 +2,10 @@
 -keep class com.google.mediapipe.** { *; }
 -dontwarn com.google.mediapipe.**
 
+# Keep ML Kit Face Detection
+-keep class com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**
+
 # Keep CameraX classes
 -keep class androidx.camera.** { *; }
 

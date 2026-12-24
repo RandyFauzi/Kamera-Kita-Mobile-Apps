@@ -86,6 +86,9 @@
                             @if($hasImu)
                                 <a class="btn-sm" href="{{ $artifactUrl('imu') }}">Unduh CSV IMU</a>
                             @endif
+                            @if($hasFrameTimestamps)
+                                <a class="btn-sm" href="{{ $artifactUrl('frame_timestamps') }}">Frame Timestamps CSV</a>
+                            @endif
                             @if($documents['metadata'] !== null)
                                 <a class="btn-sm" href="{{ $artifactUrl('metadata') }}">Metadata JSON</a>
                             @endif
@@ -127,6 +130,44 @@
                         </dl>
                     @else
                         <p class="notice failure">Metadata arsip tidak tersedia.</p>
+                    @endif
+
+                    @if(is_array($manifest))
+                        @php
+                            $mSync = is_array($manifest['sync'] ?? null) ? $manifest['sync'] : [];
+                            $mCam = is_array($manifest['camera'] ?? null) ? $manifest['camera'] : [];
+                            $mImu = is_array($manifest['imu'] ?? null) ? $manifest['imu'] : [];
+                            $mQual = is_array($manifest['quality'] ?? null) ? $manifest['quality'] : [];
+                            $handRatio = isset($mQual['hand_in_frame_ratio']) ? round(((float) $mQual['hand_in_frame_ratio']) * 100, 1).'%' : '—';
+                            $facePii = $mQual['face_pii_detected'] ?? null;
+                            $blurMean = isset($mQual['blur_score_mean']) ? number_format((float) $mQual['blur_score_mean'], 1) : '—';
+                        @endphp
+                        <div class="kk-clip-subbox" style="margin-top: 14px;">
+                            <div class="kk-clip-subbox-row">
+                                <span class="kk-sub-label">Telemetry AI &amp; Kualitas</span>
+                                <div class="kk-sub-val" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+                                    <span class="badge {{ (isset($mQual['hand_in_frame_ratio']) && (float)$mQual['hand_in_frame_ratio'] < 0.3) ? 'revision_requested' : 'approved' }}">
+                                        Tangan di bingkai: {{ $handRatio }}
+                                    </span>
+                                    <span class="badge {{ $facePii === true ? 'rejected' : 'approved' }}">
+                                        Face PII: {{ $facePii === true ? 'Terdeteksi ('.($mQual['face_frames_detected'] ?? 0).' frame)' : ($facePii === false ? 'Aman' : '—') }}
+                                    </span>
+                                    <span class="badge">Ketajaman (Blur Score): {{ $blurMean }}</span>
+                                    @if(isset($mSync['start_offset_ms']))
+                                        <span class="badge">Sync Offset: {{ $mSync['start_offset_ms'] }} ms</span>
+                                    @endif
+                                    @if(isset($mImu['actual_mean_rate_hz']))
+                                        <span class="badge">IMU: {{ $mImu['actual_mean_rate_hz'] }} Hz (jitter {{ isset($mImu['jitter_stddev_ns']) ? round(((float)$mImu['jitter_stddev_ns']) / 1000000, 2) : '0' }} ms)</span>
+                                    @endif
+                                    @if(!empty($mCam['mount']) || !empty($mCam['lens']))
+                                        <span class="badge">Kamera: {{ $mCam['mount'] ?? '—' }} · {{ $mCam['lens'] ?? '—' }}</span>
+                                    @endif
+                                    @if(isset($mCam['fx'], $mCam['fy']))
+                                        <span class="badge">Intrinsics: fx={{ $mCam['fx'] }}, fy={{ $mCam['fy'] }} ({{ $mCam['intrinsics_source'] ?? '—' }})</span>
+                                    @endif
+                                </div>
+                            </div>
+                        </div>
                     @endif
 
                     <div class="kk-clip-subbox">

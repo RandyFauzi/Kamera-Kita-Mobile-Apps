@@ -5,6 +5,8 @@ import CoreMotion
 import Flutter
 import Security
 import UIKit
+import Vision
+import simd
 #if canImport(MediaPipeTasksVision)
 import MediaPipeTasksVision
 #endif
@@ -122,11 +124,42 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
   private var lastFinalization: (data: [String: Any]?, error: String?)?
 
   private var imuFileHandle: FileHandle?
+  private var frameTsFileHandle: FileHandle?
   private var accelSamples = 0
   private var gyroSamples = 0
   private var lastAccelNs: Int64 = 0
   private var lastGyroNs: Int64 = 0
+  private var imuFirstNs: Int64 = 0
+  private var imuLastNs: Int64 = 0
+  private var accelDeltaCount = 0
+  private var accelDeltaMean: Double = 0
+  private var accelDeltaM2: Double = 0
   private var sessionStartedAtNs: Int64 = 0
+
+  // Per-frame video sync, intrinsics & mount
+  private var currentMount = "head_mount"
+  private var videoFrameIndex = 0
+  private var videoFirstPtsNs: Int64 = 0
+  private var videoLastPtsNs: Int64 = 0
+  private var intrinsicsCaptured = false
+  private var capturedFx: Double? = nil
+  private var capturedFy: Double? = nil
+  private var capturedCx: Double? = nil
+  private var capturedCy: Double? = nil
+  private var capturedIntrinsicsSource = "avfoundation_fov_fallback"
+
+  // Quality metrics (Hand ~4 FPS, Blur ~1 FPS, Face PII ~1 FPS)
+  private var handFramesAnalyzed = 0
+  private var handFramesDetected = 0
+  private var lastQualitySampleSec: CFTimeInterval = 0
+  private var blurScoreSum: Double = 0
+  private var blurScoreCount = 0
+  private var blurScoreMin: Double = Double.greatestFiniteMagnitude
+  private var blurryFrameCount = 0
+  private var faceFramesAnalyzed = 0
+  private var faceFramesDetected = 0
+  private var faceTimestampsMs: [Int] = []
+  private lazy var faceDetectRequest = VNDetectFaceRectanglesRequest()
 
   private var handTrackingAvailable = false
   private var lastAnalyzedMs: CFTimeInterval = 0
@@ -458,10 +491,15 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
         return
       }
       let dir = recordingsRoot.appendingPathComponent(id, isDirectory: true)
-      result([
+      var payload: [String: Any] = [
         "video_path": dir.appendingPathComponent("video.mp4").path,
         "imu_path": dir.appendingPathComponent("imu.csv").path,
-      ])
+      ]
+      let frameTsPath = dir.appendingPathComponent("frame_timestamps.csv").path
+      if FileManager.default.fileExists(atPath: frameTsPath) {
+        payload["frame_timestamps_path"] = frameTsPath
+      }
+      result(payload)
     case "cleanupUploadFiles":
       result(nil)
     case "openPilot":
@@ -730,6 +768,10 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
       if session.canAddOutput(newDataOutput) {
         session.addOutput(newDataOutput)
         videoDataOutput = newDataOutput
+        if let dataConn = newDataOutput.connection(with: .video),
+           dataConn.isCameraIntrinsicMatrixDeliverySupported {
+          dataConn.isCameraIntrinsicMatrixDeliveryEnabled = true
+        }
       }
 
       session.commitConfiguration()
@@ -836,12 +878,18 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
       FileManager.default.createFile(atPath: csvUrl.path, contents: "timestamp,sensor,x,y,z\n".data(using: .utf8))
       imuFileHandle = try FileHandle(forWritingTo: csvUrl)
       imuFileHandle?.seekToEndOfFile()
+
+      let frameTsUrl = dir.appendingPathComponent("frame_timestamps.csv")
+      FileManager.default.createFile(atPath: frameTsUrl.path, contents: "frame_index,pts_ns\n".data(using: .utf8))
+      frameTsFileHandle = try FileHandle(forWritingTo: frameTsUrl)
+      frameTsFileHandle?.seekToEndOfFile()
     } catch {
       result(FlutterError(code: "START", message: error.localizedDescription, details: nil))
       return
     }
 
-    isRecording = true
+    currentMount = (metadata["mount"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "head_mount"
+    if currentMount.isEmpty { currentMount = "head_mount" }
     currentSessionId = sessionId
     currentSessionDir = dir
     lastFinalization = nil
@@ -849,7 +897,32 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
     gyroSamples = 0
     lastAccelNs = 0
     lastGyroNs = 0
+    imuFirstNs = 0
+    imuLastNs = 0
+    accelDeltaCount = 0
+    accelDeltaMean = 0
+    accelDeltaM2 = 0
+    videoFrameIndex = 0
+    videoFirstPtsNs = 0
+    videoLastPtsNs = 0
+    intrinsicsCaptured = false
+    capturedFx = nil
+    capturedFy = nil
+    capturedCx = nil
+    capturedCy = nil
+    capturedIntrinsicsSource = "avfoundation_fov_fallback"
+    handFramesAnalyzed = 0
+    handFramesDetected = 0
+    lastQualitySampleSec = 0
+    blurScoreSum = 0
+    blurScoreCount = 0
+    blurScoreMin = Double.greatestFiniteMagnitude
+    blurryFrameCount = 0
+    faceFramesAnalyzed = 0
+    faceFramesDetected = 0
+    faceTimestampsMs = []
     sessionStartedAtNs = Int64(ProcessInfo.processInfo.systemUptime * 1_000_000_000)
+    isRecording = true
 
     DispatchQueue.main.async {
       UIApplication.shared.isIdleTimerDisabled = true
@@ -879,7 +952,17 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
         guard let self = self, self.isRecording, let d = data else { return }
         var ts = Int64(d.timestamp * 1_000_000_000)
         if ts <= self.lastAccelNs { ts = self.lastAccelNs + 1 }
+        if self.lastAccelNs > 0 {
+          let dt = Double(ts - self.lastAccelNs)
+          self.accelDeltaCount += 1
+          let delta = dt - self.accelDeltaMean
+          self.accelDeltaMean += delta / Double(self.accelDeltaCount)
+          let delta2 = dt - self.accelDeltaMean
+          self.accelDeltaM2 += delta * delta2
+        }
         self.lastAccelNs = ts
+        if self.imuFirstNs == 0 || ts < self.imuFirstNs { self.imuFirstNs = ts }
+        if ts > self.imuLastNs { self.imuLastNs = ts }
         self.accelSamples += 1
         let line = "\(ts),ACCEL,\(d.acceleration.x * 9.80665),\(d.acceleration.y * 9.80665),\(d.acceleration.z * 9.80665)\n"
         if let bytes = line.data(using: .utf8) {
@@ -894,6 +977,8 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
         var ts = Int64(d.timestamp * 1_000_000_000)
         if ts <= self.lastGyroNs { ts = self.lastGyroNs + 1 }
         self.lastGyroNs = ts
+        if self.imuFirstNs == 0 || ts < self.imuFirstNs { self.imuFirstNs = ts }
+        if ts > self.imuLastNs { self.imuLastNs = ts }
         self.gyroSamples += 1
         let line = "\(ts),GYRO,\(d.rotationRate.x),\(d.rotationRate.y),\(d.rotationRate.z)\n"
         if let bytes = line.data(using: .utf8) {
@@ -909,6 +994,10 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
     imuQueue.waitUntilAllOperationsAreFinished()
     try? imuFileHandle?.close()
     imuFileHandle = nil
+    videoDataQueue.sync {
+      try? self.frameTsFileHandle?.close()
+      self.frameTsFileHandle = nil
+    }
   }
 
   private func stopRecording(result: @escaping FlutterResult) {
@@ -958,15 +1047,93 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
         let specsData = try JSONSerialization.data(withJSONObject: specs, options: [.prettyPrinted])
         try specsData.write(to: dir.appendingPathComponent("specs.json"))
 
+        let specW = Double((specs["width"] as? Int) ?? 1920)
+        let specH = Double((specs["height"] as? Int) ?? 1080)
+        let hfovDeg = Double(self.activeDevice?.activeFormat.videoFieldOfView ?? 0)
+        var fx = self.capturedFx
+        var fy = self.capturedFy
+        var cx = self.capturedCx
+        var cy = self.capturedCy
+        if fx == nil, hfovDeg > 1.0 {
+          let rad = hfovDeg * Double.pi / 180.0
+          let estF = (specW / 2.0) / tan(rad / 2.0)
+          fx = estF
+          fy = estF
+          cx = specW / 2.0
+          cy = specH / 2.0
+        }
+
+        let meanRateHz = self.accelDeltaMean > 0 ? (1_000_000_000.0 / self.accelDeltaMean) : 0.0
+        let jitterStdNs = self.accelDeltaCount > 1
+          ? sqrt(self.accelDeltaM2 / Double(self.accelDeltaCount - 1))
+          : 0.0
+        let startOffsetMs = (self.videoFirstPtsNs > 0 && self.imuFirstNs > 0)
+          ? Double(self.videoFirstPtsNs - self.imuFirstNs) / 1_000_000.0
+          : 0.0
+
+        let handRatio = self.handFramesAnalyzed > 0
+          ? Double(self.handFramesDetected) / Double(self.handFramesAnalyzed)
+          : 0.0
+        let faceRatio = self.faceFramesAnalyzed > 0
+          ? Double(self.faceFramesDetected) / Double(self.faceFramesAnalyzed)
+          : 0.0
+        let blurMean = self.blurScoreCount > 0
+          ? self.blurScoreSum / Double(self.blurScoreCount)
+          : 0.0
+        let blurMin = self.blurScoreCount > 0 ? self.blurScoreMin : 0.0
+        let blurryRatio = self.blurScoreCount > 0
+          ? Double(self.blurryFrameCount) / Double(self.blurScoreCount)
+          : 0.0
+
+        var cameraBlock: [String: Any] = [
+          "mount": self.currentMount,
+          "lens": self.isUsingWide ? "ultra_wide_0.5x" : "wide_1x",
+          "width": Int(specW),
+          "height": Int(specH),
+          "hfov_deg": (hfovDeg * 100).rounded() / 100,
+          "intrinsics_source": self.capturedIntrinsicsSource,
+        ]
+        if let fx = fx, let fy = fy, let cx = cx, let cy = cy {
+          cameraBlock["fx"] = (fx * 100).rounded() / 100
+          cameraBlock["fy"] = (fy * 100).rounded() / 100
+          cameraBlock["cx"] = (cx * 100).rounded() / 100
+          cameraBlock["cy"] = (cy * 100).rounded() / 100
+        }
+
         let manifest: [String: Any] = [
-          "schema_version": "3.2",
+          "schema_version": "3.3",
           "platform": "ios",
           "session_id": sessionId,
           "device": self.deviceDisplayName(),
           "session_started_at_ns": self.sessionStartedAtNs,
+          "sync": [
+            "clock_source": "mach_absolute_time",
+            "video_first_pts_ns": self.videoFirstPtsNs,
+            "video_last_pts_ns": self.videoLastPtsNs,
+            "imu_first_ns": self.imuFirstNs,
+            "imu_last_ns": self.imuLastNs,
+            "start_offset_ms": (startOffsetMs * 100).rounded() / 100,
+            "video_frames_logged": self.videoFrameIndex,
+          ],
+          "camera": cameraBlock,
           "imu": [
             "accel_samples": self.accelSamples,
             "gyro_samples": self.gyroSamples,
+            "actual_mean_rate_hz": (meanRateHz * 100).rounded() / 100,
+            "jitter_stddev_ns": Int64(jitterStdNs.rounded()),
+          ],
+          "quality": [
+            "hand_frames_analyzed": self.handFramesAnalyzed,
+            "hand_frames_detected": self.handFramesDetected,
+            "hand_in_frame_ratio": (handRatio * 1000).rounded() / 1000,
+            "face_frames_analyzed": self.faceFramesAnalyzed,
+            "face_frames_detected": self.faceFramesDetected,
+            "face_frame_ratio": (faceRatio * 1000).rounded() / 1000,
+            "face_pii_detected": self.faceFramesDetected > 0,
+            "face_timestamps_ms": self.faceTimestampsMs,
+            "blur_score_mean": (blurMean * 10).rounded() / 10,
+            "blur_score_min": (blurMin * 10).rounded() / 10,
+            "blurry_frame_ratio": (blurryRatio * 1000).rounded() / 1000,
           ],
           "specs": specs,
         ]
@@ -1035,12 +1202,124 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
     }
   }
 
-  // MARK: - MediaPipe Live Frame Analysis (~4 FPS)
+  // MARK: - Live Frame Sync, Intrinsics, MediaPipe (~4 FPS), Blur & Face PII (~1 FPS)
+
+  private func computeBlurScoreBGRA(_ pixelBuffer: CVPixelBuffer) -> Double {
+    CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+    defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+    guard let baseAddr = CVPixelBufferGetBaseAddress(pixelBuffer) else { return 0 }
+    let width = CVPixelBufferGetWidth(pixelBuffer)
+    let height = CVPixelBufferGetHeight(pixelBuffer)
+    let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+    guard width >= 16, height >= 16 else { return 0 }
+
+    let targetW = min(160, width)
+    let targetH = min(90, height)
+    let stepX = max(1, width / targetW)
+    let stepY = max(1, height / targetH)
+    let gridW = width / stepX
+    let gridH = height / stepY
+    guard gridW >= 3, gridH >= 3 else { return 0 }
+
+    let ptr = baseAddr.assumingMemoryBound(to: UInt8.self)
+    var gray = [Int](repeating: 0, count: gridW * gridH)
+    for gy in 0..<gridH {
+      let rowOffset = (gy * stepY) * bytesPerRow
+      let gRow = gy * gridW
+      for gx in 0..<gridW {
+        let px = rowOffset + (gx * stepX) * 4
+        let b = Int(ptr[px])
+        let g = Int(ptr[px + 1])
+        let r = Int(ptr[px + 2])
+        gray[gRow + gx] = (77 * r + 150 * g + 29 * b) >> 8
+      }
+    }
+
+    var sum: Double = 0
+    var sumSq: Double = 0
+    var count = 0
+    for y in 1..<(gridH - 1) {
+      let row = y * gridW
+      for x in 1..<(gridW - 1) {
+        let c = gray[row + x]
+        let lap = Double(4 * c - gray[row + x - 1] - gray[row + x + 1] - gray[row - gridW + x] - gray[row + gridW + x])
+        sum += lap
+        sumSq += lap * lap
+        count += 1
+      }
+    }
+    guard count > 0 else { return 0 }
+    let mean = sum / Double(count)
+    return max(0, (sumSq / Double(count)) - (mean * mean))
+  }
 
   func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+    let now = CACurrentMediaTime()
+
+    if isRecording {
+      let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+      let ptsSec = CMTimeGetSeconds(pts)
+      if ptsSec.isFinite {
+        let ptsNs = Int64(ptsSec * 1_000_000_000)
+        if videoFirstPtsNs == 0 { videoFirstPtsNs = ptsNs }
+        videoLastPtsNs = ptsNs
+        let line = "\(videoFrameIndex),\(ptsNs)\n"
+        if let bytes = line.data(using: .utf8) {
+          frameTsFileHandle?.write(bytes)
+        }
+        videoFrameIndex += 1
+      }
+
+      if !intrinsicsCaptured {
+        if let rawMatrix = CMGetAttachment(sampleBuffer, key: kCMSampleBufferAttachmentKey_CameraIntrinsicMatrix, attachmentModeOut: nil) as? Data,
+           rawMatrix.count >= MemoryLayout<matrix_float3x3>.size {
+          let matrix = rawMatrix.withUnsafeBytes { $0.load(as: matrix_float3x3.self) }
+          capturedFx = Double(matrix.columns.0.x)
+          capturedFy = Double(matrix.columns.1.y)
+          capturedCx = Double(matrix.columns.2.x)
+          capturedCy = Double(matrix.columns.2.y)
+          capturedIntrinsicsSource = "avfoundation_matrix"
+          intrinsicsCaptured = true
+        }
+      }
+
+      // ~1 FPS Blur + Face PII sampling
+      if now - lastQualitySampleSec >= 1.0, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) {
+        lastQualitySampleSec = now
+        let blur = computeBlurScoreBGRA(pixelBuffer)
+        blurScoreSum += blur
+        blurScoreCount += 1
+        if blur < blurScoreMin { blurScoreMin = blur }
+        if blur < 40.0 { blurryFrameCount += 1 }
+
+        let cgOrientation: CGImagePropertyOrientation
+        switch currentOrientation {
+        case "LANDSCAPE_LEFT":
+          cgOrientation = .up
+        case "LANDSCAPE_RIGHT":
+          cgOrientation = .down
+        default:
+          cgOrientation = .right
+        }
+        let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: cgOrientation, options: [:])
+        do {
+          try handler.perform([faceDetectRequest])
+          faceFramesAnalyzed += 1
+          if let results = faceDetectRequest.results, !results.isEmpty {
+            faceFramesDetected += 1
+            if faceTimestampsMs.count < 600 && videoFirstPtsNs > 0 {
+              let elapsedMs = max(0, Int((videoLastPtsNs - videoFirstPtsNs) / 1_000_000))
+              faceTimestampsMs.append(elapsedMs)
+            }
+          }
+        } catch {
+          // Ignore single-frame Vision errors
+        }
+      }
+    }
+
     #if canImport(MediaPipeTasksVision)
     guard let handLandmarker = handLandmarker else { return }
-    let now = CACurrentMediaTime()
     if now - lastAnalyzedMs < 0.25 { return }
     lastAnalyzedMs = now
 
@@ -1058,6 +1337,10 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
     let tsMs = Int(now * 1000)
     if let res = try? handLandmarker.detect(videoFrame: mpImage, timestampInMilliseconds: tsMs) {
       let count = res.landmarks.count
+      if isRecording {
+        handFramesAnalyzed += 1
+        if count > 0 { handFramesDetected += 1 }
+      }
       if count != lastReportedHands {
         lastReportedHands = count
         DispatchQueue.main.async { [weak self] in

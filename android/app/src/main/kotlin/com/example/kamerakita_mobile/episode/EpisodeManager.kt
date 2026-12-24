@@ -14,12 +14,14 @@ class EpisodeManager(
     private val encryptionManager: EncryptionManager
 ) {
     fun finalizeEpisode(
-        videoFile: File, 
-        imuFile: File, 
+        videoFile: File,
+        imuFile: File,
         sessionTiming: Map<String, Any?>,
         captureMetadata: Map<String, Any?>,
         cameraMetadata: Map<String, Any?>,
-        imuMetadata: Map<String, Any?>
+        imuMetadata: Map<String, Any?>,
+        syncMetadata: Map<String, Any?> = emptyMap(),
+        qualityMetadata: Map<String, Any?> = emptyMap(),
     ): Map<String, Any?> {
         val episodeId = UUID.randomUUID().toString()
         val videoHash = hashManager.computeSHA256(videoFile)
@@ -34,14 +36,17 @@ class EpisodeManager(
         storage.cleanupTempFiles(videoFile, imuFile)
 
         val baseManifest = mutableMapOf<String, Any?>(
-            "schema_version" to "3.2",
+            "schema_version" to "3.3",
+            "platform" to "android",
             "episode" to mapOf(
                 "episode_id" to episodeId,
                 "session_id" to sessionTiming["session_id"]
             ) + sessionTiming,
+            "sync" to syncMetadata,
             "capture" to captureMetadata,
             "camera" to cameraMetadata,
             "imu" to imuMetadata,
+            "quality" to qualityMetadata,
             "device_trust" to mapOf(
                 "hardware_backed" to keyInfo["hardware_backed"],
                 "security_level" to keyInfo["security_level"],

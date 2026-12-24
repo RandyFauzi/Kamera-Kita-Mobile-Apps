@@ -140,7 +140,8 @@ class MobileUploadController extends Controller
             'narration_session_id' => 'nullable|uuid',
             'narration_parts' => 'nullable|json|max:65536',
             'sensor' => 'required|file|mimetypes:text/plain,text/csv,application/csv|max:524288',
-            'manifest' => 'nullable|file|max:256',
+            'frame_timestamps' => 'nullable|file|mimetypes:text/plain,text/csv,application/csv|max:102400',
+            'manifest' => 'nullable|file|max:512',
             'consent' => 'sometimes|array|max:32',
             'consent.*' => 'file|mimes:pdf,jpg,jpeg,png|max:20480',
         ]);
@@ -188,8 +189,17 @@ class MobileUploadController extends Controller
             $imuContents = File::get($request->file('sensor')->getRealPath());
             $r2->putObject($imuKey, $imuContents, 'text/csv');
 
+            $frameTsKey = null;
+            $frameTsContents = null;
+            if ($request->file('frame_timestamps') !== null) {
+                $frameTsKey = "clips/{$ownerId}/{$clipUuid}/frame_timestamps.csv";
+                $frameTsContents = File::get($request->file('frame_timestamps')->getRealPath());
+                $r2->putObject($frameTsKey, $frameTsContents, 'text/csv');
+            }
+
             $manifestKey = null;
             $manifestSha = null;
+            $manifestContents = null;
             if ($request->file('manifest') !== null) {
                 $manifestKey = "clips/{$ownerId}/{$clipUuid}/manifest.json";
                 $manifestContents = File::get($request->file('manifest')->getRealPath());
@@ -198,7 +208,13 @@ class MobileUploadController extends Controller
             }
 
             $base = Storage::disk('local')->path("clips/{$ownerId}/$clipUuid");
-            File::ensureDirectoryExists($base);
+            File::ensureDirectoryExists("$base/source");
+            if ($manifestContents !== null) {
+                File::put("$base/source/manifest.json", $manifestContents);
+            }
+            if ($frameTsContents !== null) {
+                File::put("$base/source/frame_timestamps.csv", $frameTsContents);
+            }
             $partsHash = [];
             $metaJson = json_encode($metadata, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
             $inspJson = json_encode(json_decode($data['inspection'], true, 32, JSON_THROW_ON_ERROR), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
@@ -249,6 +265,8 @@ class MobileUploadController extends Controller
                 $narrationSession,
                 $imuKey,
                 $imuContents,
+                $frameTsKey,
+                $frameTsContents,
                 $manifestKey,
                 $manifestSha,
                 $jsonKeys,
@@ -299,6 +317,17 @@ class MobileUploadController extends Controller
                     'size_bytes' => strlen($imuContents),
                     'sha256' => hash('sha256', $imuContents),
                 ]);
+
+                if ($frameTsKey !== null && $frameTsContents !== null) {
+                    ClipAsset::query()->create([
+                        'clip_revision_id' => $revision->id,
+                        'asset_type' => 'frame_timestamps_csv',
+                        'storage_disk' => 'r2',
+                        'object_key' => $frameTsKey,
+                        'size_bytes' => strlen($frameTsContents),
+                        'sha256' => hash('sha256', $frameTsContents),
+                    ]);
+                }
 
                 if ($manifestKey !== null) {
                     ClipAsset::query()->create([

@@ -126,6 +126,7 @@ class _CaptureTasksState extends State<CaptureTasks>
       'category': selected.category,
       'task_name': selected.taskName,
       'team_name': selected.teamName,
+      'mount': 'head_mount',
       'auto_start': config.autoStart,
       'auto_stop': config.autoStop,
       'duration_limit_minutes': config.durationMinutes,
