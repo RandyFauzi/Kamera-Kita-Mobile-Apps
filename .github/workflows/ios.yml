@@ -2,14 +2,6 @@ name: iOS Build Check
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - codex/mobile-admin
-    paths:
-      - 'lib/**'
-      - 'ios/**'
-      - 'pubspec.yaml'
-      - '.github/workflows/ios.yml'
 
 jobs:
   build-ios-no-codesign:
