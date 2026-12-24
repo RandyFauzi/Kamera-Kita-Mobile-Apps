@@ -3,6 +3,7 @@ import AVKit
 import AudioToolbox
 import CoreMotion
 import Flutter
+import Security
 import UIKit
 #if canImport(MediaPipeTasksVision)
 import MediaPipeTasksVision
@@ -89,6 +90,7 @@ final class PerceptionStreamHandler: NSObject, FlutterStreamHandler {
 }
 
 final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, AVCaptureVideoDataOutputSampleBufferDelegate {
+  private let keychainService = "com.kamerakita.mobile.secure"
   private let session = AVCaptureSession()
   private let sessionQueue = DispatchQueue(label: "kamerakita.camera.session")
   private let videoDataQueue = DispatchQueue(label: "kamerakita.camera.analysis")
@@ -120,7 +122,7 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
   private var gyroSamples = 0
   private var lastAccelNs: Int64 = 0
   private var lastGyroNs: Int64 = 0
-  private var imuBootOffsetNs: Double = 0
+  private var sessionStartedAtNs: Int64 = 0
 
   private var handTrackingAvailable = false
   private var lastAnalyzedMs: CFTimeInterval = 0
@@ -157,6 +159,48 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
     setupHandLandmarker(registrar: registrar)
   }
 
+  // MARK: - Keychain Secure Storage (Login Session & Contributor Profile)
+
+  private func saveSecureData(key: String, value: String) -> Bool {
+    guard let data = value.data(using: .utf8) else { return false }
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: keychainService,
+      kSecAttrAccount as String: key,
+    ]
+    SecItemDelete(query as CFDictionary)
+    var attributes = query
+    attributes[kSecValueData as String] = data
+    attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+    return SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess
+  }
+
+  private func readSecureData(key: String) -> String? {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: keychainService,
+      kSecAttrAccount as String: key,
+      kSecReturnData as String: true,
+      kSecMatchLimit as String: kSecMatchLimitOne,
+    ]
+    var item: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &item)
+    guard status == errSecSuccess, let data = item as? Data else { return nil }
+    return String(data: data, encoding: .utf8)
+  }
+
+  private func deleteSecureData(key: String) -> Bool {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: keychainService,
+      kSecAttrAccount as String: key,
+    ]
+    let status = SecItemDelete(query as CFDictionary)
+    return status == errSecSuccess || status == errSecItemNotFound
+  }
+
+  // MARK: - MediaPipe Hand Landmarker
+
   private func setupHandLandmarker(registrar: FlutterPluginRegistrar) {
     #if canImport(MediaPipeTasksVision)
     let key = registrar.lookupKey(forAsset: "assets/hand_landmarker.task")
@@ -178,6 +222,8 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
     handTrackingAvailable = false
     #endif
   }
+
+  // MARK: - Orientation
 
   private func setupOrientationObserver() {
     UIDevice.current.beginGeneratingDeviceOrientationNotifications()
@@ -231,6 +277,7 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
 
   func setOrientationSink(_ sink: FlutterEventSink?) {
     orientationSink = sink
+    updateOrientationState()
     sink?(currentOrientation)
   }
 
@@ -267,8 +314,39 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
     }
   }
 
+  // MARK: - MethodChannel Dispatcher
+
   private func handleMethodCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
+    case "saveSecureData":
+      let args = call.arguments as? [String: Any]
+      guard let key = args?["key"] as? String, let value = args?["value"] as? String else {
+        result(false)
+        return
+      }
+      result(saveSecureData(key: key, value: value))
+    case "readSecureData":
+      let args = call.arguments as? [String: Any]
+      guard let key = args?["key"] as? String else {
+        result(nil)
+        return
+      }
+      result(readSecureData(key: key))
+    case "deleteSecureData":
+      let args = call.arguments as? [String: Any]
+      guard let key = args?["key"] as? String else {
+        result(false)
+        return
+      }
+      result(deleteSecureData(key: key))
+    case "device":
+      result(deviceDisplayName())
+    case "appVersion":
+      let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
+      let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
+      result("\(short) (\(build))")
+    case "countries":
+      result(localizedCountriesMap())
     case "startCamera":
       startCamera(result: result)
     case "stopPreview":
@@ -288,7 +366,15 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
       switchLens(wide: wide, result: result)
     case "imuStatus":
       result(imuStatusPayload())
+    case "inspectImu":
+      let args = call.arguments as? [String: Any]
+      guard let id = args?["id"] as? String else {
+        result([:])
+        return
+      }
+      result(countImuSamples(id: id))
     case "orientation":
+      updateOrientationState()
       result(currentOrientation)
     case "playCue":
       let args = call.arguments as? [String: Any]
@@ -316,7 +402,8 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
         result(FlutterError(code: "INVALID", message: "Missing clip id", details: nil))
         return
       }
-      playClip(id: id, result: result)
+      let customPath = args?["path"] as? String
+      playClip(id: id, customPath: customPath, result: result)
     case "prepareUploadFiles":
       let args = call.arguments as? [String: Any]
       guard let id = args?["id"] as? String else {
@@ -337,9 +424,35 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
         }
       }
       result(nil)
+    case "importNarration":
+      result(FlutterError(code: "UNSUPPORTED", message: "Impor narasi iOS belum diaktifkan di versi ini.", details: nil))
+    case "consent":
+      result(false)
     default:
       result(FlutterMethodNotImplemented)
     }
+  }
+
+  private func deviceDisplayName() -> String {
+    var systemInfo = utsname()
+    uname(&systemInfo)
+    let identifier = withUnsafePointer(to: &systemInfo.machine) {
+      $0.withMemoryRebound(to: CChar.self, capacity: 1) {
+        String(validatingUTF8: $0)
+      }
+    } ?? UIDevice.current.model
+    return "Apple \(identifier)"
+  }
+
+  private func localizedCountriesMap() -> [String: String] {
+    var map: [String: String] = [:]
+    let locale = Locale.current
+    for code in Locale.isoRegionCodes {
+      if let name = locale.localizedString(forRegionCode: code), !name.isEmpty {
+        map[code] = name
+      }
+    }
+    return map
   }
 
   private func playCue(_ type: String) {
@@ -370,15 +483,34 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
     ]
   }
 
+  // MARK: - Camera Setup & Recording
+
+  private func configureAudioSession() {
+    let audioSession = AVAudioSession.sharedInstance()
+    do {
+      try audioSession.setCategory(
+        .playAndRecord,
+        mode: .videoRecording,
+        options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers]
+      )
+      try audioSession.setActive(true)
+    } catch {
+      // Continue even if audio session category cannot be customized.
+    }
+  }
+
   private func startCamera(result: @escaping FlutterResult) {
     AVCaptureDevice.requestAccess(for: .video) { [weak self] videoGranted in
       guard videoGranted else {
-        result(FlutterError(code: "PERMISSION", message: "Izin kamera diperlukan.", details: nil))
+        DispatchQueue.main.async {
+          result(FlutterError(code: "PERMISSION", message: "Izin kamera diperlukan.", details: nil))
+        }
         return
       }
       AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in
         guard let self = self else { return }
         self.sessionQueue.async {
+          self.configureAudioSession()
           self.configureSession(preferWide: true) { err in
             DispatchQueue.main.async {
               if let err = err {
@@ -448,6 +580,14 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
       if session.canAddOutput(newMovieOutput) {
         session.addOutput(newMovieOutput)
         movieOutput = newMovieOutput
+        if let conn = newMovieOutput.connection(with: .video) {
+          if conn.isVideoStabilizationSupported {
+            conn.preferredVideoStabilizationMode = .off
+          }
+          if newMovieOutput.availableVideoCodecTypes.contains(.h264) {
+            newMovieOutput.setOutputSettings([AVVideoCodecKey: AVVideoCodecType.h264], for: conn)
+          }
+        }
       }
 
       let newDataOutput = AVCaptureVideoDataOutput()
@@ -504,7 +644,36 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
     ]
   }
 
+  private func countImuSamples(id: String) -> [String: Int] {
+    let csvUrl = recordingsRoot.appendingPathComponent(id, isDirectory: true).appendingPathComponent("imu.csv")
+    guard let content = try? String(contentsOf: csvUrl, encoding: .utf8) else { return [:] }
+    var accel = 0
+    var gyro = 0
+    var last: [String: Int64] = [:]
+    var header = true
+    for rawLine in content.split(whereSeparator: \.isNewline) {
+      let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+      if header {
+        if line != "timestamp,sensor,x,y,z" { return [:] }
+        header = false
+        continue
+      }
+      let fields = line.split(separator: ",")
+      if fields.count != 5 { return [:] }
+      let sensor = String(fields[1])
+      if sensor != "ACCEL" && sensor != "GYRO" { return [:] }
+      guard let ts = Int64(fields[0]), ts > (last[sensor] ?? 0) else { return [:] }
+      for i in 2...4 {
+        guard let v = Double(fields[i]), v.isFinite else { return [:] }
+      }
+      last[sensor] = ts
+      if sensor == "ACCEL" { accel += 1 } else { gyro += 1 }
+    }
+    return ["ACCEL": accel, "GYRO": gyro]
+  }
+
   private func startRecording(metadata: [String: Any], result: @escaping FlutterResult) {
+    updateOrientationState()
     if currentOrientation != "LANDSCAPE_LEFT" && currentOrientation != "LANDSCAPE_RIGHT" {
       result(FlutterError(code: "ORIENTATION_INVALID", message: "Must record in landscape", details: nil))
       return
@@ -526,7 +695,7 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
     do {
       try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
       var enriched = metadata
-      enriched["device"] = "Apple \(UIDevice.current.model)"
+      enriched["device"] = deviceDisplayName()
       let metaData = try JSONSerialization.data(withJSONObject: enriched, options: [.prettyPrinted])
       try metaData.write(to: dir.appendingPathComponent("metadata.json"))
 
@@ -547,7 +716,7 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
     gyroSamples = 0
     lastAccelNs = 0
     lastGyroNs = 0
-    imuBootOffsetNs = Date().timeIntervalSince1970 * 1_000_000_000 - ProcessInfo.processInfo.systemUptime * 1_000_000_000
+    sessionStartedAtNs = Int64(ProcessInfo.processInfo.systemUptime * 1_000_000_000)
 
     DispatchQueue.main.async {
       UIApplication.shared.isIdleTimerDisabled = true
@@ -555,7 +724,7 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
 
     startImu()
 
-    let partialUrl = dir.appendingPathComponent("recording.partial.mp4")
+    let partialUrl = dir.appendingPathComponent("recording.partial.mov")
     sessionQueue.async { [weak self] in
       guard let self = self else { return }
       if let conn = self.movieOutput.connection(with: .video), conn.isVideoOrientationSupported {
@@ -575,7 +744,8 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
       motionManager.accelerometerUpdateInterval = 0.01
       motionManager.startAccelerometerUpdates(to: imuQueue) { [weak self] data, _ in
         guard let self = self, self.isRecording, let d = data else { return }
-        let ts = Int64(d.timestamp * 1_000_000_000)
+        var ts = Int64(d.timestamp * 1_000_000_000)
+        if ts <= self.lastAccelNs { ts = self.lastAccelNs + 1 }
         self.lastAccelNs = ts
         self.accelSamples += 1
         let line = "\(ts),ACCEL,\(d.acceleration.x * 9.80665),\(d.acceleration.y * 9.80665),\(d.acceleration.z * 9.80665)\n"
@@ -588,7 +758,8 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
       motionManager.gyroUpdateInterval = 0.01
       motionManager.startGyroUpdates(to: imuQueue) { [weak self] data, _ in
         guard let self = self, self.isRecording, let d = data else { return }
-        let ts = Int64(d.timestamp * 1_000_000_000)
+        var ts = Int64(d.timestamp * 1_000_000_000)
+        if ts <= self.lastGyroNs { ts = self.lastGyroNs + 1 }
         self.lastGyroNs = ts
         self.gyroSamples += 1
         let line = "\(ts),GYRO,\(d.rotationRate.x),\(d.rotationRate.y),\(d.rotationRate.z)\n"
@@ -602,6 +773,7 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
   private func stopImu() {
     motionManager.stopAccelerometerUpdates()
     motionManager.stopGyroUpdates()
+    imuQueue.waitUntilAllOperationsAreFinished()
     try? imuFileHandle?.close()
     imuFileHandle = nil
   }
@@ -641,17 +813,72 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
     }
 
     let finalUrl = dir.appendingPathComponent("video.mp4")
-    do {
-      if FileManager.default.fileExists(atPath: finalUrl.path) {
-        try FileManager.default.removeItem(at: finalUrl)
+    remuxToMp4(source: outputFileURL, destination: finalUrl) { [weak self] remuxError in
+      guard let self = self else { return }
+      try? FileManager.default.removeItem(at: outputFileURL)
+      if let remuxError = remuxError {
+        self.finishCapture(data: nil, error: remuxError.localizedDescription)
+        return
       }
-      try FileManager.default.moveItem(at: outputFileURL, to: finalUrl)
-      let specs = buildSpecs(url: finalUrl)
-      let specsData = try JSONSerialization.data(withJSONObject: specs, options: [.prettyPrinted])
-      try specsData.write(to: dir.appendingPathComponent("specs.json"))
-      finishCapture(data: ["id": sessionId, "directory": dir.path], error: nil)
-    } catch {
-      finishCapture(data: nil, error: error.localizedDescription)
+      do {
+        let specs = self.buildSpecs(url: finalUrl)
+        let specsData = try JSONSerialization.data(withJSONObject: specs, options: [.prettyPrinted])
+        try specsData.write(to: dir.appendingPathComponent("specs.json"))
+
+        let manifest: [String: Any] = [
+          "schema_version": "3.2",
+          "platform": "ios",
+          "session_id": sessionId,
+          "device": self.deviceDisplayName(),
+          "session_started_at_ns": self.sessionStartedAtNs,
+          "imu": [
+            "accel_samples": self.accelSamples,
+            "gyro_samples": self.gyroSamples,
+          ],
+          "specs": specs,
+        ]
+        let manifestData = try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted])
+        try manifestData.write(to: dir.appendingPathComponent("manifest.json"))
+
+        self.finishCapture(data: ["id": sessionId, "directory": dir.path], error: nil)
+      } catch {
+        self.finishCapture(data: nil, error: error.localizedDescription)
+      }
+    }
+  }
+
+  private func remuxToMp4(source: URL, destination: URL, completion: @escaping (Error?) -> Void) {
+    if FileManager.default.fileExists(atPath: destination.path) {
+      try? FileManager.default.removeItem(at: destination)
+    }
+    let asset = AVURLAsset(url: source)
+    guard let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else {
+      do {
+        try FileManager.default.moveItem(at: source, to: destination)
+        completion(nil)
+      } catch {
+        completion(error)
+      }
+      return
+    }
+    exporter.outputURL = destination
+    exporter.outputFileType = .mp4
+    exporter.shouldOptimizeForNetworkUse = true
+    exporter.exportAsynchronously {
+      if exporter.status == .completed {
+        completion(nil)
+      } else {
+        // Fallback: move original file if passthrough export fails on specific codecs
+        do {
+          if FileManager.default.fileExists(atPath: destination.path) {
+            try? FileManager.default.removeItem(at: destination)
+          }
+          try FileManager.default.moveItem(at: source, to: destination)
+          completion(nil)
+        } catch {
+          completion(exporter.error ?? error)
+        }
+      }
     }
   }
 
@@ -675,6 +902,8 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
     }
   }
 
+  // MARK: - MediaPipe Live Frame Analysis (~4 FPS)
+
   func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
     #if canImport(MediaPipeTasksVision)
     guard let handLandmarker = handLandmarker else { return }
@@ -682,7 +911,17 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
     if now - lastAnalyzedMs < 0.25 { return }
     lastAnalyzedMs = now
 
-    guard let mpImage = try? MPImage(sampleBuffer: sampleBuffer) else { return }
+    let imgOrientation: UIImage.Orientation
+    switch currentOrientation {
+    case "LANDSCAPE_LEFT":
+      imgOrientation = .up
+    case "LANDSCAPE_RIGHT":
+      imgOrientation = .down
+    default:
+      imgOrientation = .right
+    }
+
+    guard let mpImage = try? MPImage(sampleBuffer: sampleBuffer, orientation: imgOrientation) else { return }
     let tsMs = Int(now * 1000)
     if let res = try? handLandmarker.detect(videoFrame: mpImage, timestampInMilliseconds: tsMs) {
       let count = res.landmarks.count
@@ -696,9 +935,12 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
     #endif
   }
 
+  // MARK: - MP4 Inspector, Playback & History
+
   private func buildSpecs(url: URL) -> [String: Any] {
     let asset = AVURLAsset(url: url)
-    let durationMs = Int(CMTimeGetSeconds(asset.duration) * 1000)
+    let durationSec = CMTimeGetSeconds(asset.duration)
+    let durationMs = durationSec.isFinite ? Int(durationSec * 1000) : 0
     let videoTrack = asset.tracks(withMediaType: .video).first
     let audioTracks = asset.tracks(withMediaType: .audio).count
     let size = videoTrack?.naturalSize.applying(videoTrack?.preferredTransform ?? .identity) ?? .zero
@@ -713,7 +955,7 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
       "rotation": 0,
       "fps": fps,
       "cfr": cfr,
-      "frames": Int(fps * CMTimeGetSeconds(asset.duration)),
+      "frames": durationSec.isFinite ? Int(fps * durationSec) : 0,
       "duration_ms": durationMs,
       "container": "video/mp4",
       "codec": "video/avc",
@@ -736,8 +978,13 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
     result(buildSpecs(url: videoUrl))
   }
 
-  private func playClip(id: String, result: @escaping FlutterResult) {
-    let videoUrl = recordingsRoot.appendingPathComponent(id, isDirectory: true).appendingPathComponent("video.mp4")
+  private func playClip(id: String, customPath: String?, result: @escaping FlutterResult) {
+    let videoUrl: URL
+    if let customPath = customPath, !customPath.isEmpty {
+      videoUrl = URL(fileURLWithPath: customPath)
+    } else {
+      videoUrl = recordingsRoot.appendingPathComponent(id, isDirectory: true).appendingPathComponent("video.mp4")
+    }
     guard FileManager.default.fileExists(atPath: videoUrl.path) else {
       result(FlutterError(code: "NOT_FOUND", message: "Video tidak ditemukan.", details: nil))
       return
