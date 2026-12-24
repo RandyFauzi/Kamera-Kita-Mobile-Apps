@@ -26,7 +26,13 @@ jobs:
           cd ios
           pod install --repo-update
       - run: flutter build ios --release --no-codesign
+      - name: Package unsigned IPA (macOS zip preserves permissions & symlinks)
+        run: |
+          mkdir -p build/ios/ipa-staging/Payload
+          cp -R build/ios/iphoneos/Runner.app build/ios/ipa-staging/Payload/
+          cd build/ios/ipa-staging
+          zip -r -y ../KameraKita-unsigned.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
-          name: kamerakita-ios-unsigned
-          path: build/ios/iphoneos/Runner.app
+          name: kamerakita-ios-unsigned-ipa
+          path: build/ios/KameraKita-unsigned.ipa
