@@ -493,3 +493,19 @@ summary { cursor: pointer; font-weight: 650; min-height: 38px; }
 .kk-bulk-group input { flex: 1 1 13rem; max-width: 20rem; min-height: 38px; font-size: .84rem; background: #fff; }
 .kk-bulk-group button, .kk-bulk-danger button { min-height: 38px; font-size: .84rem; white-space: nowrap; }
 .kk-bulk-danger { display: flex; align-items: center; }
+
+/* Public Client Trial Portal */
+.kk-trial-body { min-height: 100vh; display: flex; flex-direction: column; background: var(--canvas); }
+.kk-trial-container { width: 100%; max-width: 1240px; margin: 0 auto; padding: 0 1.25rem; }
+.kk-trial-header { background: #fff; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 20; }
+.kk-trial-header-inner { min-height: 64px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; padding-top: .5rem; padding-bottom: .5rem; }
+.kk-trial-badges { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.kk-trial-main { flex: 1 0 auto; padding-top: 1.5rem; padding-bottom: 2.5rem; }
+.kk-trial-hero { padding: 1.5rem; display: grid; gap: 1.25rem; }
+.kk-trial-hero h1 { margin: .35rem 0 .45rem; font-size: clamp(1.35rem, 2.4vw, 1.85rem); letter-spacing: -.02em; }
+.kk-trial-hero p { margin: 0; max-width: 68ch; line-height: 1.55; }
+.kk-trial-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .85rem; }
+.kk-trial-stat { background: #f8fafc; border: 1px solid #eef2f7; border-radius: 12px; padding: .95rem 1.05rem; display: grid; gap: .2rem; }
+.kk-trial-stat strong { font-size: 1.35rem; letter-spacing: -.02em; color: var(--ink); }
+.kk-trial-footer { border-top: 1px solid var(--line); background: #fff; padding: 1rem 0; font-size: .82rem; color: var(--muted); }
+.kk-trial-footer-inner { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 1rem; }

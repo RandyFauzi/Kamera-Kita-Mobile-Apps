@@ -8,6 +8,7 @@ use App\Http\Controllers\AdminSessionController;
 use App\Http\Controllers\AdminSupportController;
 use App\Http\Controllers\AdminTaskController;
 use App\Http\Controllers\PublicAgentController;
+use App\Http\Controllers\PublicTrialController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', [PublicAgentController::class, 'home'])->name('home');
@@ -15,6 +16,20 @@ Route::get('/about', [PublicAgentController::class, 'about'])->name('public.abou
 Route::get('/sitemap.xml', [PublicAgentController::class, 'sitemap'])->name('public.sitemap');
 Route::get('/llms.txt', [PublicAgentController::class, 'llmsTxt'])->name('public.llms');
 Route::get('/.well-known/mcp/server-card.json', [PublicAgentController::class, 'serverCard'])->name('public.mcp-card');
+
+Route::prefix('trial')->name('trial.')->group(function (): void {
+    Route::get('/', [PublicTrialController::class, 'index'])->middleware('throttle:60,1')->name('index');
+    Route::get('/{uuid}', [PublicTrialController::class, 'show'])->whereUuid('uuid')->middleware('throttle:60,1')->name('show');
+    Route::get('/{uuid}/artifact/{artifact}', [PublicTrialController::class, 'artifact'])
+        ->whereUuid('uuid')
+        ->where('artifact', 'original|narration|imu|frame_timestamps|metadata|manifest|inspection|review')
+        ->middleware('throttle:40,1')
+        ->name('artifact');
+    Route::get('/{uuid}/zip', [PublicTrialController::class, 'bundle'])
+        ->whereUuid('uuid')
+        ->middleware('throttle:20,1')
+        ->name('bundle');
+});
 
 Route::prefix('admin')->name('admin.')->group(function (): void {
     Route::get('login', [AdminSessionController::class, 'create'])->name('login');
