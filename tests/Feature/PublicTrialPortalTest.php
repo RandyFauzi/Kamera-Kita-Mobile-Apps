@@ -57,8 +57,9 @@ class PublicTrialPortalTest extends TestCase
             ->assertHeader('X-Robots-Tag', 'noindex, nofollow, noarchive')
             ->assertSee('Drawing')
             ->assertSee('3.3')
+            ->assertSee('Download ZIP Package')
             ->assertSee('<video', false)
-            ->assertDontSee('Video sampel ini belum tersedia di arsip.')
+            ->assertDontSee('Sample video is not yet available in the archive.')
             ->assertDontSee('Secret Contributor Name')
             ->assertDontSee('secret-worker@kamerakita.test')
             ->assertDontSee('secret-admin@kamerakita.test');

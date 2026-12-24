@@ -1,30 +1,32 @@
 @extends('trial.layout')
-@section('title', 'Data Trial Klien')
+@section('title', 'Client Trial Dataset')
 @section('content')
 @php
     $hasFilter = !empty($filters['q']) || !empty($filters['imu']);
+    $imuLabels = ['valid' => 'Valid', 'invalid' => 'Invalid', 'unchecked' => 'Unchecked'];
+    $imuClasses = ['valid' => 'approved', 'invalid' => 'rejected', 'unchecked' => 'pending'];
 @endphp
 
 <div class="kk-dashboard">
     <section class="panel kk-trial-hero">
         <div>
             <span class="kk-stat-kicker" style="color:var(--blue)">CLIENT TRIAL DATASET</span>
-            <h1>Sampel Data Egocentric &amp; Sensor IMU</h1>
-            <p class="muted">Akses langsung ke rekaman video, telemetri sensor IMU 6-axis, frame timestamps, dan manifest kualitas yang telah lulus verifikasi QC KameraKita.ai. Anda dapat meninjau detail output dan mengunduh paket sampel tanpa login.</p>
+            <h1>Egocentric Video &amp; IMU Sensor Samples</h1>
+            <p class="muted">Direct, login-free access to QC-approved egocentric video recordings, synchronized 6-axis IMU telemetry, per-frame timestamps, and structured quality manifests from KameraKita.ai. Preview outputs and download evaluation packages below.</p>
         </div>
         <div class="kk-trial-stats">
             <div class="kk-trial-stat">
-                <span class="kk-stat-kicker">SAMPEL LULUS QC</span>
-                <strong>{{ number_format($stats['total'], 0, ',', '.') }}</strong>
-                <span class="muted">Siap ditinjau &amp; diunduh</span>
+                <span class="kk-stat-kicker">QC-APPROVED SAMPLES</span>
+                <strong>{{ number_format($stats['total']) }}</strong>
+                <span class="muted">Ready for review &amp; download</span>
             </div>
             <div class="kk-trial-stat">
-                <span class="kk-stat-kicker">IMU TERVALIDASI</span>
-                <strong>{{ number_format($stats['imu_valid'], 0, ',', '.') }}</strong>
-                <span class="muted">ACCEL + GYRO sinkron</span>
+                <span class="kk-stat-kicker">VALIDATED IMU</span>
+                <strong>{{ number_format($stats['imu_valid']) }}</strong>
+                <span class="muted">Synchronized ACCEL &amp; GYRO</span>
             </div>
             <div class="kk-trial-stat">
-                <span class="kk-stat-kicker">FORMAT OUTPUT</span>
+                <span class="kk-stat-kicker">DELIVERY FORMAT</span>
                 <strong>MP4 · CSV · JSON</strong>
                 <span class="muted">Physical-AI Schema v3.3</span>
             </div>
@@ -34,23 +36,23 @@
     <section class="panel">
         <header class="section-heading">
             <div>
-                <h2>Daftar Sampel Trial</h2>
-                <p class="muted">Menampilkan {{ number_format($clips->count(), 0, ',', '.') }} dari {{ number_format($clips->total(), 0, ',', '.') }} klip terverifikasi</p>
+                <h2>Trial Sample Catalog</h2>
+                <p class="muted">Showing {{ number_format($clips->count()) }} of {{ number_format($clips->total()) }} verified clips</p>
             </div>
         </header>
 
         <form method="get" action="{{ route('trial.index') }}" class="toolbar-row" style="border-bottom: 1px solid var(--line);">
             <div class="search-wrap">
                 <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
-                <input type="search" name="q" value="{{ $filters['q'] ?? '' }}" aria-label="Cari nama tugas atau ID sampel" placeholder="Cari nama tugas atau UUID sampel..." maxlength="120">
+                <input type="search" name="q" value="{{ $filters['q'] ?? '' }}" aria-label="Search task name or sample UUID" placeholder="Search by task name or sample UUID..." maxlength="120">
             </div>
-            <select name="imu" aria-label="Filter status IMU">
-                <option value="">Semua status IMU</option>
+            <select name="imu" aria-label="Filter by IMU status">
+                <option value="">All IMU statuses</option>
                 <option value="valid" @selected(($filters['imu'] ?? '') === 'valid')>IMU Valid</option>
-                <option value="unchecked" @selected(($filters['imu'] ?? '') === 'unchecked')>Belum dicek</option>
+                <option value="unchecked" @selected(($filters['imu'] ?? '') === 'unchecked')>Unchecked</option>
             </select>
             <div class="actions">
-                <button class="primary" type="submit">Cari</button>
+                <button class="primary" type="submit">Search</button>
                 @if($hasFilter)<a class="button" href="{{ route('trial.index') }}">Reset</a>@endif
             </div>
         </form>
@@ -60,16 +62,16 @@
                 <div class="kk-empty-icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
                 </div>
-                <h3>Belum ada sampel trial yang tersedia</h3>
+                <h3>No trial samples available</h3>
                 <p class="muted">
                     @if($hasFilter)
-                        Tidak ada sampel yang cocok dengan filter pencarian Anda.
+                        No samples match your current search or filter criteria.
                     @else
-                        Klip yang berstatus Lulus QC akan otomatis tampil di portal trial ini.
+                        Clips that pass quality control will automatically appear in this trial portal.
                     @endif
                 </p>
                 @if($hasFilter)
-                    <a class="button" href="{{ route('trial.index') }}">Reset Filter</a>
+                    <a class="button" href="{{ route('trial.index') }}">Reset Filters</a>
                 @endif
             </div>
         @else
@@ -77,16 +79,19 @@
                 <table class="data">
                     <thead>
                         <tr>
-                            <th scope="col">Tugas &amp; ID Sampel</th>
-                            <th scope="col" class="nowrap">Versi</th>
-                            <th scope="col" class="nowrap">Tanggal (WITA)</th>
-                            <th scope="col" class="nowrap">Status QC</th>
-                            <th scope="col" class="nowrap">Sensor IMU</th>
-                            <th scope="col" class="col-action nowrap">Aksi</th>
+                            <th scope="col">Task &amp; Sample ID</th>
+                            <th scope="col" class="nowrap">Track</th>
+                            <th scope="col" class="nowrap">Captured (UTC+8)</th>
+                            <th scope="col" class="nowrap">QC Status</th>
+                            <th scope="col" class="nowrap">IMU Sensor</th>
+                            <th scope="col" class="col-action nowrap">Actions</th>
                         </tr>
                     </thead>
                     <tbody>
                     @foreach($clips as $item)
+                        @php
+                            $imuKey = $item->imu_status ?? 'unchecked';
+                        @endphp
                         <tr>
                             <th scope="row">
                                 <a class="record-link" href="{{ route('trial.show', $item->uuid) }}">{{ $item->task_name }}</a>
@@ -95,25 +100,25 @@
                                 </div>
                             </th>
                             <td class="nowrap">
-                                <span class="mobile-label">Versi</span>
-                                <span class="badge">{{ $item->narrated ? 'Bernarasi' : 'Asli' }}</span>
+                                <span class="mobile-label">Track</span>
+                                <span class="badge">{{ $item->narrated ? 'Narrated' : 'Original' }}</span>
                             </td>
                             <td class="nowrap">
-                                <span class="mobile-label">Tanggal (WITA)</span>
-                                <time datetime="{{ $item->received_at->toAtomString() }}">{{ $item->received_at->setTimezone('Asia/Makassar')->format('d/m/Y H:i') }}</time>
+                                <span class="mobile-label">Captured</span>
+                                <time datetime="{{ $item->received_at->toAtomString() }}">{{ $item->received_at->setTimezone('Asia/Makassar')->format('Y-m-d H:i') }}</time>
                             </td>
                             <td class="nowrap">
-                                <span class="mobile-label">Status QC</span>
-                                <span class="badge approved">Lulus QC</span>
+                                <span class="mobile-label">QC Status</span>
+                                <span class="badge approved">Approved</span>
                             </td>
                             <td class="nowrap">
-                                <span class="mobile-label">Sensor IMU</span>
-                                @include('admin.partials.imu', ['imuStatus' => $item->imu_status])
+                                <span class="mobile-label">IMU Sensor</span>
+                                <span class="badge {{ $imuClasses[$imuKey] ?? 'pending' }}">{{ $imuLabels[$imuKey] ?? 'Unchecked' }}</span>
                             </td>
                             <td class="col-action nowrap">
                                 <div class="actions" style="justify-content:flex-end">
                                     <a class="button btn-sm nowrap" href="{{ route('trial.bundle', $item->uuid) }}">ZIP</a>
-                                    <a class="button primary btn-sm nowrap" href="{{ route('trial.show', $item->uuid) }}">Lihat Detail &rarr;</a>
+                                    <a class="button primary btn-sm nowrap" href="{{ route('trial.show', $item->uuid) }}">View Details &rarr;</a>
                                 </div>
                             </td>
                         </tr>
