@@ -8,6 +8,8 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -79,7 +81,7 @@ class MobileAuthController extends Controller
             ]);
         });
 
-        Mail::to($email)->send(new EmailOtpMail($code, self::OTP_TTL_MINUTES));
+        $this->deliverOtpEmail($email, $code);
 
         return response()->json([
             'sent' => true,
@@ -87,6 +89,44 @@ class MobileAuthController extends Controller
             'resend_after' => self::OTP_RESEND_COOLDOWN_SECONDS,
             'expires_in' => self::OTP_TTL_MINUTES * 60,
         ]);
+    }
+
+    private function deliverOtpEmail(string $email, string $code): void
+    {
+        $resendKey = trim((string) config('services.resend.key', ''));
+        if ($resendKey !== '') {
+            $fromAddress = trim((string) config('mail.from.address', 'onboarding@resend.dev'));
+            if ($fromAddress === '' || $fromAddress === 'hello@example.com') {
+                $fromAddress = 'onboarding@resend.dev';
+            }
+            $fromName = trim((string) config('mail.from.name', 'KameraKita AI'));
+            $html = view('emails.otp', [
+                'code' => $code,
+                'expiresMinutes' => self::OTP_TTL_MINUTES,
+            ])->render();
+
+            $res = Http::withToken($resendKey)
+                ->timeout(15)
+                ->post('https://api.resend.com/emails', [
+                    'from' => "{$fromName} <{$fromAddress}>",
+                    'to' => [$email],
+                    'subject' => "Kode Verifikasi KameraKita: {$code}",
+                    'html' => $html,
+                ]);
+
+            if (! $res->successful()) {
+                Log::error('Resend OTP delivery failed', [
+                    'email' => $email,
+                    'status' => $res->status(),
+                    'body' => $res->body(),
+                ]);
+                abort(502, 'Gagal mengirim email OTP. Pastikan alamat email valid dan coba lagi.');
+            }
+
+            return;
+        }
+
+        Mail::to($email)->send(new EmailOtpMail($code, self::OTP_TTL_MINUTES));
     }
 
     public function verifyOtp(Request $request)
