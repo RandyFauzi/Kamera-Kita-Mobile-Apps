@@ -173,6 +173,17 @@
                                     @endif
                                 </div>
                             </div>
+                            @if($facePii === true)
+                                @php
+                                    $faceSecs = collect($mQual['face_timestamps_ms'] ?? [])
+                                        ->take(10)
+                                        ->map(fn ($ms) => round(((float) $ms) / 1000, 1).'s')
+                                        ->implode(', ');
+                                @endphp
+                                <p class="notice failure" style="margin-top: 10px;">
+                                    <strong>Peringatan Privasi (Face PII):</strong> Wajah terdeteksi pada {{ $mQual['face_frames_detected'] ?? 0 }} frame{{ $faceSecs !== '' ? ' (detik: '.$faceSecs.')' : '' }}. Pastikan wajah sudah di-blur sebelum video diserahkan ke pembeli atau annotator eksternal.
+                                </p>
+                            @endif
                         </div>
                     @endif
 
@@ -201,8 +212,10 @@
                                             @endforeach
                                         </div>
                                     @endcan
+                                @elseif(($documents['review']['other_people'] ?? null) === false)
+                                    <span class="badge approved">Tidak ada pihak lain dalam rekaman (persetujuan kontributor aktif)</span>
                                 @else
-                                    <span class="muted">Belum ada dokumen pada revisi ini</span>
+                                    <span class="muted">Belum ada dokumen persetujuan pada revisi ini</span>
                                 @endif
                             </div>
                         </div>

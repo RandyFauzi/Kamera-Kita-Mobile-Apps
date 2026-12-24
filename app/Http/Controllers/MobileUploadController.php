@@ -229,6 +229,31 @@ class MobileUploadController extends Controller
             File::put("$revisionDir/metadata.json", $metaJson);
             File::put("$revisionDir/inspection.json", $inspJson);
             File::put("$revisionDir/review.json", $revJson);
+
+            $consentAssets = [];
+            $consentFiles = $request->file('consent', []);
+            if (is_array($consentFiles) && count($consentFiles) > 0) {
+                $consentDir = "$revisionDir/consent";
+                File::ensureDirectoryExists($consentDir);
+                foreach (array_values($consentFiles) as $idx => $consentFile) {
+                    if ($consentFile === null || ! $consentFile->isValid()) {
+                        continue;
+                    }
+                    $ext = strtolower($consentFile->getClientOriginalExtension() ?: 'bin');
+                    $safeName = sprintf('consent-%02d.%s', $idx + 1, preg_replace('/[^a-z0-9]/', '', $ext) ?: 'bin');
+                    $consentBytes = File::get($consentFile->getRealPath());
+                    File::put("$consentDir/$safeName", $consentBytes);
+                    $cKey = "clips/{$ownerId}/{$clipUuid}/revisions/{$version}/consent/{$safeName}";
+                    $mime = $consentFile->getMimeType() ?: 'application/octet-stream';
+                    $r2->putObject($cKey, $consentBytes, $mime);
+                    $consentAssets[] = [
+                        'key' => $cKey,
+                        'size' => strlen($consentBytes),
+                        'sha256' => hash('sha256', $consentBytes),
+                    ];
+                }
+            }
+
             File::replace("$base/current.json", json_encode([
                 'clip_id' => $clipUuid,
                 'revision' => $version,
@@ -270,6 +295,7 @@ class MobileUploadController extends Controller
                 $manifestKey,
                 $manifestSha,
                 $jsonKeys,
+                $consentAssets,
                 $request,
             ): void {
                 $clip = Clip::query()->updateOrCreate(
@@ -348,6 +374,17 @@ class MobileUploadController extends Controller
                         'object_key' => $jsonDoc['key'],
                         'size_bytes' => strlen($jsonDoc['contents']),
                         'sha256' => hash('sha256', $jsonDoc['contents']),
+                    ]);
+                }
+
+                foreach ($consentAssets as $cAsset) {
+                    ClipAsset::query()->create([
+                        'clip_revision_id' => $revision->id,
+                        'asset_type' => 'consent_document',
+                        'storage_disk' => 'r2',
+                        'object_key' => $cAsset['key'],
+                        'size_bytes' => $cAsset['size'],
+                        'sha256' => $cAsset['sha256'],
                     ]);
                 }
             });

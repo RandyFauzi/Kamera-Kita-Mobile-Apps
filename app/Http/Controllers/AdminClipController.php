@@ -380,8 +380,9 @@ class AdminClipController extends Controller
         }
 
         $candidates = [
-            'source/video.mp4' => 'video-asli.mp4',
+            'source/video.mp4' => 'video.mp4',
             'source/imu.csv' => 'imu.csv',
+            'source/frame_timestamps.csv' => 'frame_timestamps.csv',
             'source/manifest.json' => 'manifest.json',
             "revisions/$hash/metadata.json" => 'metadata.json',
             "revisions/$hash/inspection.json" => 'inspection.json',
@@ -407,6 +408,27 @@ class AdminClipController extends Controller
             if ($file !== null && $zip->addFile($file, $entryName)) {
                 $added++;
             }
+        }
+
+        $datasheet = implode("\n", [
+            '# KameraKita AI — Egocentric Skilled-Trade Dataset Datasheet',
+            '',
+            "- **Clip UUID:** `{$clip->uuid}`",
+            "- **Revision Hash:** `{$hash}`",
+            "- **Task:** {$revision->task_name}",
+            "- **Schema Version:** `3.3`",
+            '- **Files Included (Unencrypted):**',
+            '  - `video.mp4` (or via `r2_assets.json` presigned URL): 1080p 30 FPS H.264 + AAC egocentric video.',
+            '  - `imu.csv`: Strictly monotonic 100 Hz accelerometer (m/s^2) and gyroscope (rad/s) streams.',
+            '  - `frame_timestamps.csv`: Per-frame presentation timestamps (`frame_index,pts_ns`) on the same monotonic clock domain as `imu.csv`.',
+            '  - `manifest.json`: Unified `sync`, `camera` (mount, lens, intrinsics fx/fy/cx/cy/hfov_deg), `imu` (rate/jitter), and `quality` (hand_in_frame_ratio, blur_score, face_pii_detected) telemetry.',
+            '  - `metadata.json`, `inspection.json`, `review.json`, and `consent/*` (when applicable).',
+            '- **Verification:** Run `python tools/verify_sample.py <clip_folder>` before delivery.',
+            '- **Privacy Notice:** Check `quality.face_pii_detected` in `manifest.json`; if `true`, apply face blurring before external annotator or buyer delivery.',
+            '',
+        ]);
+        if ($zip->addFromString('DATASET_DATASHEET.md', $datasheet)) {
+            $added++;
         }
 
         $r2Assets = ClipAsset::query()
