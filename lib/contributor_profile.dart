@@ -202,16 +202,31 @@ class _ContributorProfileScreenState extends State<ContributorProfileScreen> {
   );
   bool _saving = false;
 
+  static const Map<String, String> _fallbackCountries = {
+    'ID': 'Indonesia',
+    'MY': 'Malaysia',
+    'SG': 'Singapore',
+    'PH': 'Philippines',
+    'TH': 'Thailand',
+    'VN': 'Vietnam',
+    'IN': 'India',
+    'AU': 'Australia',
+    'JP': 'Japan',
+    'KR': 'South Korea',
+    'GB': 'United Kingdom',
+    'US': 'United States',
+    'CA': 'Canada',
+    'DE': 'Germany',
+    'FR': 'France',
+    'NL': 'Netherlands',
+  };
+
   late final Future<Map<String, String>?> _countries = kIsWeb
-      ? Future<Map<String, String>?>.value({
-          'ID': 'Indonesia',
-          'MY': 'Malaysia',
-          'SG': 'Singapore',
-          'US': 'United States',
-          'CA': 'Canada',
-        })
+      ? Future<Map<String, String>?>.value(_fallbackCountries)
       : const MethodChannel('kamerakita.ai/camera_sensor')
-            .invokeMapMethod<String, String>('countries');
+            .invokeMapMethod<String, String>('countries')
+            .then((v) => (v != null && v.isNotEmpty) ? v : _fallbackCountries)
+            .catchError((Object _) => _fallbackCountries);
 
   @override
   void dispose() {
