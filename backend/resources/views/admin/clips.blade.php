@@ -121,7 +121,7 @@
         </form>
     </section>
 
-    {{-- Bulk QC Bar + Table --}}
+    {{-- Results Card + Clean Bulk Action Strip --}}
     <section class="panel">
         <header class="section-heading">
             <div>
@@ -129,22 +129,33 @@
                 <p class="muted">Menampilkan {{ number_format($clips->count(), 0, ',', '.') }} dari {{ number_format($clips->total(), 0, ',', '.') }} klip</p>
             </div>
             @if($canBulkReview && $clips->isNotEmpty())
-            <form id="bulk-qc-form" class="bulk-bar" method="post" action="{{ route('admin.clips.bulk-review') }}">
-                @csrf
+                <span class="kk-selected-pill" data-selected-count>0 dipilih</span>
+            @endif
+        </header>
+
+        @if($canBulkReview && $clips->isNotEmpty())
+        <form id="bulk-qc-form" class="kk-bulk-strip" method="post" action="{{ route('admin.clips.bulk-review') }}">
+            @csrf
+            <div class="kk-bulk-group">
                 <select name="decision" aria-label="Keputusan QC massal" required>
                     <option value="">Aksi QC massal...</option>
                     <option value="approved">Setujui terpilih</option>
                     <option value="revision_requested">Minta revisi</option>
                     <option value="rejected">Tolak terpilih</option>
                 </select>
-                <input type="text" name="reason" placeholder="Catatan (wajib jika revisi/tolak)" maxlength="2000" aria-label="Catatan QC massal">
-                <button type="submit" class="button primary">Terapkan QC</button>
-                @if($canBulkDelete)
-                <button type="submit" class="button danger" formaction="{{ route('admin.clips.bulk-delete') }}" formnovalidate onclick="return confirm('Hapus permanen semua rekaman terpilih dari Cloudflare R2, penyimpanan lokal, dan database? Tindakan ini tidak dapat dibatalkan.');">Hapus Terpilih</button>
-                @endif
-            </form>
+                <input type="text" name="reason" placeholder="Catatan QC (wajib jika revisi/tolak)" maxlength="2000" aria-label="Catatan QC massal">
+                <button type="submit" class="button primary" data-requires-selection disabled>Terapkan QC</button>
+            </div>
+            @if($canBulkDelete)
+            <div class="kk-bulk-danger">
+                <button type="button" class="button danger" data-modal-open="modal-bulk-delete-clips" data-requires-selection disabled>
+                    <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>
+                    <span>Hapus Terpilih</span>
+                </button>
+            </div>
             @endif
-        </header>
+        </form>
+        @endif
 
         @if($clips->isEmpty())
             <div class="kk-empty-state">
@@ -169,4 +180,37 @@
         @endif
     </section>
 </div>
+
+@if($canBulkDelete && $clips->isNotEmpty())
+<div id="modal-bulk-delete-clips" class="kk-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-bulk-delete-title" hidden>
+    <div class="kk-modal kk-modal-sm">
+        <header class="kk-modal-head">
+            <div class="kk-modal-title-wrap">
+                <span class="kk-stat-icon is-red" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2M10 11v6M14 11v6"/></svg>
+                </span>
+                <div>
+                    <h2 id="modal-bulk-delete-title">Hapus Rekaman Terpilih?</h2>
+                    <p class="muted">Tindakan ini permanen dan tidak dapat dibatalkan.</p>
+                </div>
+            </div>
+            <button type="button" class="kk-modal-close" data-modal-close aria-label="Tutup">&times;</button>
+        </header>
+        <div class="kk-modal-form">
+            <div class="kk-danger-summary">
+                <strong><span data-confirm-count>0</span> rekaman terpilih</strong> akan dihapus permanen dari:
+                <ul class="kk-danger-list">
+                    <li>Bucket <strong>Cloudflare R2</strong> (file video &amp; sensor IMU)</li>
+                    <li>Penyimpanan arsip lokal server</li>
+                    <li>Database rekaman beserta riwayat QC</li>
+                </ul>
+            </div>
+            <footer class="kk-modal-foot">
+                <button type="button" class="button" data-modal-close>Batal</button>
+                <button type="button" class="button danger-solid" data-submit-form="bulk-qc-form" data-form-action="{{ route('admin.clips.bulk-delete') }}">Ya, Hapus Permanen</button>
+            </footer>
+        </div>
+    </div>
+</div>
+@endif
 @endsection

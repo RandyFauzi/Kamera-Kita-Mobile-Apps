@@ -42,14 +42,10 @@
             </a>
             @endcan
             @can('delete', $clip)
-            <form method="post" action="{{ route('admin.clips.destroy', $clip) }}" onsubmit="return confirm('Hapus permanen rekaman ini dari Cloudflare R2, penyimpanan lokal, dan database? Tindakan ini tidak dapat dibatalkan.');">
-                @csrf
-                @method('DELETE')
-                <button type="submit" class="button danger">
-                    <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>
-                    <span>Hapus Rekaman</span>
-                </button>
-            </form>
+            <button type="button" class="button danger" data-modal-open="modal-delete-clip">
+                <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>
+                <span>Hapus Rekaman</span>
+            </button>
             @endcan
         </div>
     </header>
@@ -309,4 +305,39 @@
         </aside>
     </div>
 </div>
+
+@can('delete', $clip)
+<div id="modal-delete-clip" class="kk-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-delete-clip-title" hidden>
+    <div class="kk-modal kk-modal-sm">
+        <header class="kk-modal-head">
+            <div class="kk-modal-title-wrap">
+                <span class="kk-stat-icon is-red" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2M10 11v6M14 11v6"/></svg>
+                </span>
+                <div>
+                    <h2 id="modal-delete-clip-title">Hapus Rekaman Ini?</h2>
+                    <p class="muted">{{ $revision->task_name }} · <span class="mono">{{ substr($clip->uuid, 0, 8) }}</span></p>
+                </div>
+            </div>
+            <button type="button" class="kk-modal-close" data-modal-close aria-label="Tutup">&times;</button>
+        </header>
+        <form method="post" class="kk-modal-form" action="{{ route('admin.clips.destroy', $clip) }}">
+            @csrf
+            @method('DELETE')
+            <div class="kk-danger-summary">
+                Rekaman ini akan dihapus permanen dan tidak dapat dipulihkan dari:
+                <ul class="kk-danger-list">
+                    <li>Bucket <strong>Cloudflare R2</strong> (file video &amp; sensor IMU)</li>
+                    <li>Penyimpanan arsip lokal server</li>
+                    <li>Database rekaman beserta riwayat QC</li>
+                </ul>
+            </div>
+            <footer class="kk-modal-foot">
+                <button type="button" class="button" data-modal-close>Batal</button>
+                <button type="submit" class="button danger-solid" data-loading-text="Menghapus...">Ya, Hapus Permanen</button>
+            </footer>
+        </form>
+    </div>
+</div>
+@endcan
 @endsection
