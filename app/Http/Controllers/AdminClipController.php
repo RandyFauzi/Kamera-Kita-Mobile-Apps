@@ -269,8 +269,16 @@ class AdminClipController extends Controller
         $consents = $archive->consentNames($base, $revision->hash);
         $hasImu = $archive->file($base, 'source/imu.csv') !== null
             || ClipAsset::query()->where('clip_revision_id', $revision->id)->where('asset_type', 'imu_csv')->exists();
+        $hasFrameTimestamps = $archive->file($base, 'source/frame_timestamps.csv') !== null
+            || ClipAsset::query()->where('clip_revision_id', $revision->id)->where('asset_type', 'frame_timestamps_csv')->exists();
         $hasManifest = $archive->file($base, 'source/manifest.json') !== null
             || ClipAsset::query()->where('clip_revision_id', $revision->id)->where('asset_type', 'manifest_json')->exists();
+        $manifest = null;
+        try {
+            $manifest = $archive->json($base, 'source/manifest.json');
+        } catch (JsonException|RuntimeException) {
+            $manifest = null;
+        }
         $hasOriginal = $archive->file($base, 'source/video.mp4') !== null
             || ClipAsset::query()->where('clip_revision_id', $revision->id)->where('asset_type', 'video')->exists();
         $hasSelectedVideo = $hasOriginal;
@@ -291,7 +299,8 @@ class AdminClipController extends Controller
 
         return view('admin.clip', compact(
             'clip', 'revision', 'revisions', 'documents', 'consents', 'hasImu',
-            'hasManifest', 'hasOriginal', 'hasSelectedVideo', 'history', 'latest'
+            'hasFrameTimestamps', 'hasManifest', 'manifest', 'hasOriginal',
+            'hasSelectedVideo', 'history', 'latest'
         ));
     }
 
@@ -305,6 +314,7 @@ class AdminClipController extends Controller
             'original' => 'video',
             'narration' => 'narration_video',
             'imu' => 'imu_csv',
+            'frame_timestamps' => 'frame_timestamps_csv',
             'manifest' => 'manifest_json',
             default => null,
         };
@@ -324,6 +334,7 @@ class AdminClipController extends Controller
                 'original' => 'source/video.mp4',
                 'narration' => $archive->narration($base, $hash),
                 'imu' => 'source/imu.csv',
+                'frame_timestamps' => 'source/frame_timestamps.csv',
                 'manifest' => 'source/manifest.json',
                 'metadata', 'inspection', 'review' => "revisions/$hash/$artifact.json",
                 default => in_array($artifact, $archive->consentNames($base, $hash), true)
