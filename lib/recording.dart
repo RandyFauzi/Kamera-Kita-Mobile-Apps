@@ -97,79 +97,252 @@ class RecordingHistory extends StatelessWidget {
     }
   }
 
-  void _showServerClipDetails(
+  static String _formatDurationVerbose(int? ms) {
+    if (ms == null || ms <= 0) return '—';
+    final totalSec = ms ~/ 1000;
+    final mins = totalSec ~/ 60;
+    final secs = totalSec % 60;
+    if (mins == 0) return '$secs detik';
+    if (secs == 0) return '$mins menit';
+    return '$mins mnt $secs dtk';
+  }
+
+  void _showUploadedClipSheet(
     BuildContext context,
     Map<String, dynamic> clip,
     ServerClipStatus? serverClip,
   ) {
     final taskName = clip['task'] as String? ?? 'Rekaman';
     final id = clip['id'] as String? ?? '';
+    final shortRef = id.length >= 8
+        ? '#${id.substring(0, 8).toUpperCase()}'
+        : (id.isNotEmpty ? '#${id.toUpperCase()}' : '—');
     final timeMs = (clip['time'] as num?)?.toInt() ?? 0;
     final date = timeMs > 0 ? DateTime.fromMillisecondsSinceEpoch(timeMs) : null;
-    final durationStr = _formatDuration((clip['duration_ms'] as num?)?.toInt());
-    final qcLabel = serverClip?.qcLabel ?? 'Menunggu review';
-    final reason = serverClip?.reason;
+    final durationLabel = _formatDurationVerbose(
+      (clip['duration_ms'] as num?)?.toInt(),
+    );
+    final qcStatus = serverClip?.qcStatus ?? 'pending';
+    final reason = serverClip?.reason?.trim();
 
-    showDialog<void>(
+    final (statusIcon, statusColor, statusBg, statusTitle, statusDesc) =
+        switch (qcStatus) {
+      'approved' => (
+        Icons.verified_rounded,
+        const Color(0xFF15803D),
+        const Color(0xFFDCFCE7),
+        'Disetujui',
+        'Rekaman lolos peninjauan dan sudah masuk hitungan jam disetujui.',
+      ),
+      'revision_requested' => (
+        Icons.edit_note_rounded,
+        const Color(0xFFB45309),
+        const Color(0xFFFEF3C7),
+        'Perlu Revisi',
+        'Tim review memberikan catatan untuk perbaikan pada rekaman berikutnya.',
+      ),
+      'rejected' => (
+        Icons.cancel_rounded,
+        const Color(0xFFB91C1C),
+        const Color(0xFFFEE2E2),
+        'Ditolak',
+        'Rekaman ini belum memenuhi kriteria penilaian tugas.',
+      ),
+      _ => (
+        Icons.hourglass_top_rounded,
+        brandBlue,
+        brandSky,
+        'Sedang Ditinjau',
+        'Rekaman sudah aman diterima. Tim kami sedang melakukan peninjauan.',
+      ),
+    };
+
+    showModalBottomSheet<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(taskName),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Rekaman ini tersimpan di server (diunggah dari perangkat lain atau sesi sebelumnya). Berkas video lokal tidak tersimpan di perangkat ini.',
-              style: TextStyle(fontSize: 13, color: brandMuted),
-            ),
-            const SizedBox(height: 12),
-            if (date != null)
-              Text(
-                'Waktu unggah: ${MaterialLocalizations.of(context).formatShortDate(date)} · ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(date))}',
-                style: const TextStyle(fontSize: 13),
-              ),
-            if (durationStr.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  'Durasi: $durationStr',
-                  style: const TextStyle(fontSize: 13),
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: statusBg,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(statusIcon, color: statusColor, size: 24),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            statusTitle,
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: statusColor,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            statusDesc,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: statusColor.withValues(alpha: 0.9),
+                              height: 1.35,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                'Status QC: $qcLabel',
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
+              if (reason != null && reason.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFEF2F2),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: const Color(0xFFFECACA)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Catatan Tim Review',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF991B1B),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        reason,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: Color(0xFF7F1D1D),
+                          height: 1.35,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: brandLine.withValues(alpha: 0.8)),
+                ),
+                child: Column(
+                  children: [
+                    _SheetInfoRow(
+                      icon: Icons.work_outline_rounded,
+                      label: 'Tugas',
+                      value: taskName,
+                    ),
+                    const Divider(height: 18),
+                    _SheetInfoRow(
+                      icon: Icons.timer_outlined,
+                      label: 'Durasi',
+                      value: durationLabel,
+                    ),
+                    if (date != null) ...[
+                      const Divider(height: 18),
+                      _SheetInfoRow(
+                        icon: Icons.schedule_rounded,
+                        label: 'Waktu kirim',
+                        value:
+                            '${MaterialLocalizations.of(context).formatShortDate(date)} · ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(date))}',
+                      ),
+                    ],
+                    if (id.isNotEmpty) ...[
+                      const Divider(height: 18),
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.tag_rounded,
+                            size: 18,
+                            color: brandMuted,
+                          ),
+                          const SizedBox(width: 10),
+                          const Text(
+                            'Referensi',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: brandMuted,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          const Spacer(),
+                          Text(
+                            shortRef,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: brandInk,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () async {
+                              await Clipboard.setData(ClipboardData(text: id));
+                              if (ctx.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Kode referensi disalin'),
+                                    duration: Duration(seconds: 2),
+                                  ),
+                                );
+                              }
+                            },
+                            child: const Padding(
+                              padding: EdgeInsets.all(4),
+                              child: Icon(
+                                Icons.copy_rounded,
+                                size: 16,
+                                color: brandBlue,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
                 ),
               ),
-            ),
-            if (reason != null && reason.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  'Catatan: $reason',
-                  style: const TextStyle(fontSize: 13, color: Color(0xFFB91C1C)),
+              const SizedBox(height: 16),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
                 ),
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Tutup'),
               ),
-            if (id.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  'ID Klip: $id',
-                  style: const TextStyle(fontSize: 11.5, color: brandMuted),
-                ),
-              ),
-          ],
-        ),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Tutup'),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -342,22 +515,12 @@ class RecordingHistory extends StatelessWidget {
                                     if (date != null)
                                       '${MaterialLocalizations.of(context).formatShortDate(date)} · ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(date))}',
                                     if (durationStr.isNotEmpty) durationStr,
-                                    if (!isLocal) 'Perangkat lain',
                                   ].join(' · '),
                                 ),
                                 trailing: isUploaded
-                                    ? IconButton(
-                                        tooltip: 'Info arsip terkunci',
-                                        icon: const Icon(
-                                          Icons.lock_outline_rounded,
-                                          size: 20,
-                                          color: Color(0xFF64748B),
-                                        ),
-                                        onPressed: () => _showServerClipDetails(
-                                          context,
-                                          clip,
-                                          serverClip,
-                                        ),
+                                    ? const Icon(
+                                        Icons.chevron_right_rounded,
+                                        color: Color(0xFF94A3B8),
                                       )
                                     : IconButton(
                                         tooltip: 'Detail dan QC',
@@ -381,8 +544,8 @@ class RecordingHistory extends StatelessWidget {
                                               },
                                       ),
                                 onTap: () async {
-                                  if (!isLocal) {
-                                    _showServerClipDetails(
+                                  if (isUploaded || !isLocal) {
+                                    _showUploadedClipSheet(
                                       context,
                                       clip,
                                       serverClip,
@@ -1724,6 +1887,50 @@ class _ShutterButton extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _SheetInfoRow extends StatelessWidget {
+  const _SheetInfoRow({
+    required this.icon,
+    required this.label,
+    required this.value,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, size: 18, color: brandMuted),
+        const SizedBox(width: 10),
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 13,
+            color: brandMuted,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: brandInk,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
