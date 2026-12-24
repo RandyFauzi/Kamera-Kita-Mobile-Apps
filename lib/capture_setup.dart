@@ -105,17 +105,19 @@ class _CaptureTasksState extends State<CaptureTasks>
       profile = filled;
     }
 
-    PreRecordConfig? config;
-    if (!profile.skipSop) {
-      config = await Navigator.push<PreRecordConfig>(
-        context,
-        MaterialPageRoute(builder: (_) => PreRecordSopFlow(task: selected)),
-      );
-      if (!context.mounted || config == null) return;
-      if (config.skipMistakesReminder) {
-        profile = profile.copyWith(skipSop: true);
-        await ContributorProfileRepository.save(profile);
-      }
+    final config = await Navigator.push<PreRecordConfig>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PreRecordSopFlow(
+          task: selected,
+          skipWizardSlides: profile.skipSop,
+        ),
+      ),
+    );
+    if (!context.mounted || config == null) return;
+    if (config.skipMistakesReminder != profile.skipSop) {
+      profile = profile.copyWith(skipSop: config.skipMistakesReminder);
+      await ContributorProfileRepository.save(profile);
     }
 
     final currentUser = ApiClient.instance.currentUser;
@@ -124,10 +126,9 @@ class _CaptureTasksState extends State<CaptureTasks>
       'category': selected.category,
       'task_name': selected.taskName,
       'team_name': selected.teamName,
-      'auto_start': config?.autoStart ?? true,
-      'auto_stop': config?.autoStop ?? true,
-      'duration_limit_minutes':
-          config?.durationMinutes ?? selected.maxDurationMinutes,
+      'auto_start': config.autoStart,
+      'auto_stop': config.autoStop,
+      'duration_limit_minutes': config.durationMinutes,
       if (currentUser?['id'] != null)
         'owner_user_id': currentUser!['id'].toString(),
       if (currentUser?['email'] != null)

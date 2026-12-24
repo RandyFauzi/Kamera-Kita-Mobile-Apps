@@ -18,23 +18,28 @@ class PreRecordConfig {
 }
 
 class PreRecordSopFlow extends StatefulWidget {
-  const PreRecordSopFlow({super.key, required this.task});
+  const PreRecordSopFlow({
+    super.key,
+    required this.task,
+    this.skipWizardSlides = false,
+  });
 
   final TaskDefinition task;
+  final bool skipWizardSlides;
 
   @override
   State<PreRecordSopFlow> createState() => _PreRecordSopFlowState();
 }
 
 class _PreRecordSopFlowState extends State<PreRecordSopFlow> {
-  int _step = 0; // 0..2 = 3 illustrated SOP steps, 3 = common mistakes + duration
-  bool _dontShowAgain = false;
+  late int _step = widget.skipWizardSlides ? 3 : 0; // 0..2 = 3 illustrated SOP steps, 3 = common mistakes + duration
+  late bool _dontShowAgain = widget.skipWizardSlides;
   bool _autoStart = true;
   bool _autoStop = true;
   late int _selectedMinutes = widget.task.maxDurationMinutes;
 
   void _back() {
-    if (_step > 0) {
+    if (_step > 0 && !(widget.skipWizardSlides && _step == 3)) {
       setState(() => _step--);
     } else {
       Navigator.pop(context);
