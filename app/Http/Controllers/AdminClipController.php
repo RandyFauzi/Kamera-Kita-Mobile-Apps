@@ -307,12 +307,49 @@ class AdminClipController extends Controller
             }
         }
         $latest = $history->currentPage() === 1 ? $history->first() : $revision->latestReview()->first();
+        $qcBlockers = $this->qcApprovalBlockers($documents);
 
         return view('admin.clip', compact(
             'clip', 'revision', 'revisions', 'documents', 'consents', 'hasImu',
             'hasFrameTimestamps', 'hasManifest', 'manifest', 'hasOriginal',
-            'videoAsset', 'hasSelectedVideo', 'history', 'latest'
+            'videoAsset', 'hasSelectedVideo', 'history', 'latest', 'qcBlockers'
         ));
+    }
+
+    /**
+     * Technical QC guard: prevents approving clips that exceed the 20-minute cap
+     * or fail automated technical checks in inspection.json.
+     *
+     * @param  array<string, mixed>  $documents
+     * @return list<string>
+     */
+    private function qcApprovalBlockers(array $documents): array
+    {
+        $blockers = [];
+        $meta = is_array($documents['metadata'] ?? null) ? $documents['metadata'] : [];
+        $insp = is_array($documents['inspection'] ?? null) ? $documents['inspection'] : [];
+
+        $durationSec = null;
+        if (isset($insp['duration_ms']) && is_numeric($insp['duration_ms'])) {
+            $durationSec = ((float) $insp['duration_ms']) / 1000.0;
+        } elseif (isset($meta['duration']) && is_numeric($meta['duration'])) {
+            $durationSec = (float) $meta['duration'];
+        }
+        if ($durationSec !== null && $durationSec > 1200.0) {
+            $blockers[] = sprintf(
+                'Durasi video melebihi batas maksimal 20 menit (%.1f detik). Tidak dapat disetujui.',
+                $durationSec,
+            );
+        }
+
+        $checks = is_array($insp['checks'] ?? null) ? $insp['checks'] : [];
+        foreach ($checks as $label => $passed) {
+            if ($passed === false) {
+                $blockers[] = "Gagal pemeriksaan teknis: {$label}.";
+            }
+        }
+
+        return $blockers;
     }
 
     public function artifact(Clip $clip, string $hash, string $artifact, ClipArchive $archive, R2StorageService $r2): \Symfony\Component\HttpFoundation\Response
@@ -474,7 +511,7 @@ class AdminClipController extends Controller
         ])->deleteFileAfterSend(true);
     }
 
-    public function review(Request $request, Clip $clip, string $hash, AdminAudit $audit): RedirectResponse
+    public function review(Request $request, Clip $clip, string $hash, AdminAudit $audit, ClipArchive $archive): RedirectResponse
     {
         Gate::authorize('review', $clip);
         $revision = $clip->revisions()->where('hash', $hash)->firstOrFail();
@@ -486,6 +523,24 @@ class AdminClipController extends Controller
             'reason.required_if' => 'Isi alasan agar keputusan dapat ditindaklanjuti.',
             'reason.max' => 'Alasan maksimal 2.000 karakter.',
         ]);
+
+        if ($data['decision'] === 'approved') {
+            $base = $archive->base($clip->user_id, $clip->uuid);
+            $docs = [];
+            foreach (['metadata', 'inspection'] as $name) {
+                try {
+                    $docs[$name] = $archive->json($base, "revisions/{$revision->hash}/$name.json");
+                } catch (JsonException|RuntimeException) {
+                    $docs[$name] = null;
+                }
+            }
+            $blockers = $this->qcApprovalBlockers($docs);
+            if ($blockers !== []) {
+                return back()
+                    ->withInput()
+                    ->withErrors(['decision' => implode(' ', $blockers)]);
+            }
+        }
 
         DB::transaction(function () use ($revision, $request, $data, $audit): void {
             $review = QcReview::create($data + [
