@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Clip;
 use App\Models\ClipAsset;
 use App\Services\ClipArchive;
+use App\Services\ClipFilename;
 use App\Services\R2StorageService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -132,6 +133,7 @@ class PublicTrialController extends Controller
         $hasFrameTimestamps = $archive->file($base, 'source/frame_timestamps.csv') !== null
             || in_array('frame_timestamps_csv', $r2Types, true);
         $hasManifest = $manifest !== null || in_array('manifest_json', $r2Types, true);
+        $fileStem = ClipFilename::stem($clip, $revision, is_array($documents['metadata'] ?? null) ? $documents['metadata'] : null);
 
         return $this->withSecurityHeaders(
             response()->view('trial.show', compact(
@@ -144,11 +146,13 @@ class PublicTrialController extends Controller
                 'hasImu',
                 'hasFrameTimestamps',
                 'hasManifest',
+                'fileStem',
             ))
         );
     }
 
     public function artifact(
+        Request $request,
         string $uuid,
         string $artifact,
         ClipArchive $archive,
@@ -161,6 +165,15 @@ class PublicTrialController extends Controller
         $clip = $this->findApprovedClipOrFail($uuid);
         $revision = $clip->revisions()->where('hash', $clip->active_hash)->firstOrFail();
         $base = $archive->base($clip->user_id, $clip->uuid);
+        $meta = null;
+        try {
+            $meta = $archive->json($base, "revisions/{$revision->hash}/metadata.json");
+        } catch (JsonException|RuntimeException) {
+            $meta = null;
+        }
+        $stem = ClipFilename::stem($clip, $revision, is_array($meta) ? $meta : null);
+        $downloadFilename = ClipFilename::forArtifact($stem, $artifact);
+        $forceDownload = $request->boolean('download');
 
         $r2AssetTypes = match ($artifact) {
             'original' => ['video', 'original_video'],
@@ -179,7 +192,13 @@ class PublicTrialController extends Controller
                 ->first();
 
             if ($r2Asset !== null && $r2->isConfigured()) {
-                return redirect()->away($r2->presignGetObject($r2Asset->object_key, 600))
+                return redirect()->away(
+                    $r2->presignGetObject(
+                        $r2Asset->object_key,
+                        600,
+                        $forceDownload ? $downloadFilename : null,
+                    )
+                )
                     ->header('Cache-Control', 'private, no-store')
                     ->header('X-Robots-Tag', 'noindex, nofollow, noarchive');
             }
@@ -202,6 +221,15 @@ class PublicTrialController extends Controller
         $path = $relative !== null ? $archive->file($base, $relative) : null;
         abort_if($path === null, 404);
 
+        $headers = [
+            'X-Content-Type-Options' => 'nosniff',
+            'X-Robots-Tag' => 'noindex, nofollow, noarchive',
+            'Cache-Control' => 'private, no-store',
+        ];
+        if ($forceDownload) {
+            return response()->download($path, $downloadFilename, $headers);
+        }
+
         $mime = match ($artifact) {
             'original', 'narration' => 'video/mp4',
             'imu', 'frame_timestamps' => 'text/csv; charset=UTF-8',
@@ -209,12 +237,7 @@ class PublicTrialController extends Controller
             default => 'application/octet-stream',
         };
 
-        return response()->file($path, [
-            'Content-Type' => $mime,
-            'X-Content-Type-Options' => 'nosniff',
-            'X-Robots-Tag' => 'noindex, nofollow, noarchive',
-            'Cache-Control' => 'private, no-store',
-        ]);
+        return response()->file($path, ['Content-Type' => $mime] + $headers);
     }
 
     public function bundle(string $uuid, ClipArchive $archive, R2StorageService $r2): BinaryFileResponse
@@ -222,6 +245,13 @@ class PublicTrialController extends Controller
         $clip = $this->findApprovedClipOrFail($uuid);
         $revision = $clip->revisions()->where('hash', $clip->active_hash)->firstOrFail();
         $base = $archive->base($clip->user_id, $clip->uuid);
+        $meta = null;
+        try {
+            $meta = $archive->json($base, "revisions/{$revision->hash}/metadata.json");
+        } catch (JsonException|RuntimeException) {
+            $meta = null;
+        }
+        $stem = ClipFilename::stem($clip, $revision, is_array($meta) ? $meta : null);
 
         $tempPath = tempnam(sys_get_temp_dir(), 'kk_trial_');
         if ($tempPath === false) {
@@ -235,7 +265,7 @@ class PublicTrialController extends Controller
         }
 
         $entries = [
-            'source/video.mp4' => 'asli.mp4',
+            'source/video.mp4' => ClipFilename::forArtifact($stem, 'original'),
             'source/imu.csv' => 'imu.csv',
             'source/frame_timestamps.csv' => 'frame_timestamps.csv',
             'source/manifest.json' => 'manifest.json',
@@ -247,7 +277,7 @@ class PublicTrialController extends Controller
             try {
                 $narration = $archive->narration($base, $revision->hash);
                 if ($narration !== null) {
-                    $entries[$narration] = 'narasi.mp4';
+                    $entries[$narration] = ClipFilename::forArtifact($stem, 'narration');
                 }
             } catch (JsonException|RuntimeException) {
                 // Skip unavailable narration
@@ -263,30 +293,29 @@ class PublicTrialController extends Controller
         }
 
         // Sanitized metadata.json without contributor PII
-        try {
-            $meta = $this->stripPii($archive->json($base, "revisions/{$revision->hash}/metadata.json"));
-            if ($zip->addFromString('metadata.json', json_encode($meta, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))) {
+        if (is_array($meta)) {
+            $cleanMeta = $this->stripPii($meta);
+            if ($zip->addFromString('metadata.json', json_encode($cleanMeta, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))) {
                 $added++;
             }
-        } catch (JsonException|RuntimeException) {
-            // Skip unavailable metadata
         }
 
         $datasheet = implode("\n", [
             '# KameraKita Trial Sample Datasheet',
             '',
             "- **Clip UUID:** `{$clip->uuid}`",
+            "- **File Stem:** `{$stem}`",
             "- **Task:** {$revision->task_name}",
             '- **IMU Validation:** '.$revision->imu_status,
             '- **Narration:** '.($revision->narrated ? 'Yes' : 'No'),
             '- **Access Mode:** Read-Only Client Trial Sample (PII & personal consent records excluded)',
             '',
             '## Contents',
-            '- `asli.mp4` / `narasi.mp4` (or `r2_assets.json` with 10-minute signed download links)',
-            '- `imu.csv`: 6-axis ACCEL + GYRO sensor telemetry on monotonic clock domain',
-            '- `frame_timestamps.csv`: Per-frame presentation timestamps (`frame_index,pts_ns`)',
-            '- `manifest.json`: Unified `sync`, `camera`, `imu`, and `quality` (hand/face/blur) telemetry',
-            '- `metadata.json`, `inspection.json`, `review.json`',
+            "- `{$stem}.mp4` / `{$stem}_narrated.mp4` (or `r2_assets.json` with 10-minute signed download links)",
+            "- `{$stem}_imu.csv`: 6-axis ACCEL + GYRO sensor telemetry on monotonic clock domain",
+            "- `{$stem}_frame_timestamps.csv`: Per-frame presentation timestamps (`frame_index,pts_ns`)",
+            "- `{$stem}_manifest.json`: Unified `sync`, `camera`, `imu`, `integrity` (SHA-256 + ECDSA signature), and `quality` telemetry",
+            "- `{$stem}_metadata.json`, `{$stem}_inspection.json`, `{$stem}_review.json`",
             '',
         ]);
         if ($zip->addFromString('DATASET_DATASHEET.md', $datasheet)) {
@@ -303,12 +332,18 @@ class PublicTrialController extends Controller
             $r2Ready = $r2->isConfigured();
             $payload = [
                 'clip_uuid' => $clip->uuid,
+                'file_stem' => $stem,
                 'note' => 'Large video & sensor assets are hosted on Cloudflare R2. Presigned URLs expire in 10 minutes.',
                 'assets' => $r2Assets->map(fn (ClipAsset $asset): array => [
                     'asset_type' => $asset->asset_type,
+                    'filename' => ClipFilename::forArtifact($stem, $asset->asset_type),
                     'size_bytes' => $asset->size_bytes,
                     'sha256' => $asset->sha256,
-                    'download_url' => $r2Ready ? $r2->presignGetObject($asset->object_key, 600) : null,
+                    'download_url' => $r2Ready ? $r2->presignGetObject(
+                        $asset->object_key,
+                        600,
+                        ClipFilename::forArtifact($stem, $asset->asset_type),
+                    ) : null,
                 ])->values()->all(),
             ];
             if ($zip->addFromString('r2_assets.json', json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))) {
@@ -323,7 +358,7 @@ class PublicTrialController extends Controller
             abort(404, 'Tidak ada artefak yang tersedia.');
         }
 
-        $downloadName = sprintf('kamerakita-trial-%s.zip', substr($clip->uuid, 0, 8));
+        $downloadName = ClipFilename::forArtifact($stem, 'bundle');
 
         return response()->download($tempPath, $downloadName, [
             'Content-Type' => 'application/zip',

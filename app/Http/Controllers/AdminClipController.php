@@ -10,6 +10,7 @@ use App\Models\QcReview;
 use App\Models\User;
 use App\Services\AdminAudit;
 use App\Services\ClipArchive;
+use App\Services\ClipFilename;
 use App\Services\ImuCsv;
 use App\Services\R2StorageService;
 use Carbon\CarbonImmutable;
@@ -308,11 +309,12 @@ class AdminClipController extends Controller
         }
         $latest = $history->currentPage() === 1 ? $history->first() : $revision->latestReview()->first();
         $qcBlockers = $this->qcApprovalBlockers($documents);
+        $fileStem = ClipFilename::stem($clip, $revision, is_array($documents['metadata'] ?? null) ? $documents['metadata'] : null);
 
         return view('admin.clip', compact(
             'clip', 'revision', 'revisions', 'documents', 'consents', 'hasImu',
             'hasFrameTimestamps', 'hasManifest', 'manifest', 'hasOriginal',
-            'videoAsset', 'hasSelectedVideo', 'history', 'latest', 'qcBlockers'
+            'videoAsset', 'hasSelectedVideo', 'history', 'latest', 'qcBlockers', 'fileStem'
         ));
     }
 
@@ -352,11 +354,20 @@ class AdminClipController extends Controller
         return $blockers;
     }
 
-    public function artifact(Clip $clip, string $hash, string $artifact, ClipArchive $archive, R2StorageService $r2): \Symfony\Component\HttpFoundation\Response
+    public function artifact(Request $request, Clip $clip, string $hash, string $artifact, ClipArchive $archive, R2StorageService $r2): \Symfony\Component\HttpFoundation\Response
     {
         Gate::authorize('download', $clip);
         $revision = $clip->revisions()->where('hash', $hash)->firstOrFail();
         $base = $archive->base($clip->user_id, $clip->uuid);
+        $meta = null;
+        try {
+            $meta = $archive->json($base, "revisions/{$revision->hash}/metadata.json");
+        } catch (JsonException|RuntimeException) {
+            $meta = null;
+        }
+        $stem = ClipFilename::stem($clip, $revision, is_array($meta) ? $meta : null);
+        $downloadFilename = ClipFilename::forArtifact($stem, $artifact);
+        $forceDownload = $request->boolean('download');
 
         $assetType = match ($artifact) {
             'original' => 'video',
@@ -373,7 +384,13 @@ class AdminClipController extends Controller
                 ->where('storage_disk', 'r2')
                 ->first();
             if ($r2Asset !== null && $r2->isConfigured()) {
-                return redirect()->away($r2->presignGetObject($r2Asset->object_key, 900));
+                return redirect()->away(
+                    $r2->presignGetObject(
+                        $r2Asset->object_key,
+                        900,
+                        $forceDownload ? $downloadFilename : null,
+                    )
+                );
             }
         }
 
@@ -395,11 +412,16 @@ class AdminClipController extends Controller
         $file = $relative === null ? null : $archive->file($base, $relative);
         abort_if($file === null, 404);
         $headers = ['Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff'];
-        if (in_array($artifact, ['original', 'narration'], true)) {
+        if (in_array($artifact, ['original', 'narration'], true) && ! $forceDownload) {
             return response()->file($file, $headers + ['Content-Type' => 'video/mp4']);
         }
 
-        return response()->download($file, basename($relative), $headers + ['Content-Type' => 'application/octet-stream']);
+        $finalName = $forceDownload
+            && in_array($artifact, ['original', 'narration', 'imu', 'frame_timestamps', 'manifest', 'metadata', 'inspection', 'review'], true)
+            ? $downloadFilename
+            : basename($relative);
+
+        return response()->download($file, $finalName, $headers + ['Content-Type' => 'application/octet-stream']);
     }
 
     public function bundle(Clip $clip, string $hash, ClipArchive $archive, R2StorageService $r2): BinaryFileResponse
@@ -407,6 +429,13 @@ class AdminClipController extends Controller
         Gate::authorize('download', $clip);
         $revision = $clip->revisions()->where('hash', $hash)->firstOrFail();
         $base = $archive->base($clip->user_id, $clip->uuid);
+        $meta = null;
+        try {
+            $meta = $archive->json($base, "revisions/{$revision->hash}/metadata.json");
+        } catch (JsonException|RuntimeException) {
+            $meta = null;
+        }
+        $stem = ClipFilename::stem($clip, $revision, is_array($meta) ? $meta : null);
 
         abort_unless(class_exists(ZipArchive::class), 500, 'Ekstensi ZIP tidak tersedia di server.');
 
@@ -422,7 +451,7 @@ class AdminClipController extends Controller
         }
 
         $candidates = [
-            'source/video.mp4' => 'video.mp4',
+            'source/video.mp4' => ClipFilename::forArtifact($stem, 'original'),
             'source/imu.csv' => 'imu.csv',
             'source/frame_timestamps.csv' => 'frame_timestamps.csv',
             'source/manifest.json' => 'manifest.json',
@@ -434,7 +463,7 @@ class AdminClipController extends Controller
             try {
                 $narration = $archive->narration($base, $hash);
                 if ($narration !== null) {
-                    $candidates[$narration] = 'video-narasi.mp4';
+                    $candidates[$narration] = ClipFilename::forArtifact($stem, 'narration');
                 }
             } catch (JsonException|RuntimeException) {
                 // Skip invalid narration reference when bundling available artifacts.
@@ -488,7 +517,11 @@ class AdminClipController extends Controller
                     'object_key' => $asset->object_key,
                     'size_bytes' => $asset->size_bytes,
                     'sha256' => $asset->sha256,
-                    'download_url' => $r2Ready ? $r2->presignGetObject($asset->object_key, 3600) : null,
+                    'download_url' => $r2Ready ? $r2->presignGetObject(
+                        $asset->object_key,
+                        3600,
+                        ClipFilename::forArtifact($stem, $asset->asset_type),
+                    ) : null,
                 ])->values()->all(),
             ];
             if ($zip->addFromString('r2_assets.json', json_encode($manifestPayload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))) {
@@ -503,7 +536,7 @@ class AdminClipController extends Controller
             abort(404, 'Tidak ada artefak yang tersedia untuk dikemas.');
         }
 
-        $downloadName = sprintf('klip-%s-%s.zip', $clip->uuid, substr($hash, 0, 8));
+        $downloadName = ClipFilename::forArtifact($stem, 'bundle');
 
         return response()->download($tempPath, $downloadName, [
             'Content-Type' => 'application/zip',
