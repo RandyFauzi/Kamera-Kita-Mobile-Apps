@@ -267,14 +267,24 @@
                 </header>
 
                 <div class="kk-clip-body">
+                    @if(!empty($qcBlockers))
+                        <div class="notice failure" style="margin-bottom: 12px;">
+                            <strong>Tidak memenuhi syarat Lulus (Approved):</strong>
+                            <ul style="margin: 6px 0 0 18px; padding: 0;">
+                                @foreach($qcBlockers as $blocker)
+                                    <li>{{ $blocker }}</li>
+                                @endforeach
+                            </ul>
+                        </div>
+                    @endif
                     @can('review', $clip)
                     <form method="post" class="kk-qc-form" action="{{ route('admin.clips.review', [$clip, $revision->hash]) }}">
                         @csrf
                         <fieldset class="kk-qc-fieldset">
                             <legend class="sr-only">Pilih keputusan QC</legend>
                             <div class="kk-qc-options" role="radiogroup" aria-label="Keputusan QC">
-                                <label class="kk-qc-opt is-approved">
-                                    <input type="radio" name="decision" value="approved" required @checked($selectedDecision === 'approved')>
+                                <label class="kk-qc-opt is-approved" @if(!empty($qcBlockers)) style="opacity:0.45;pointer-events:none;" title="Klip gagal cek teknis / durasi > 20 menit" @endif>
+                                    <input type="radio" name="decision" value="approved" required @disabled(!empty($qcBlockers)) @checked($selectedDecision === 'approved' && empty($qcBlockers))>
                                     <span class="kk-qc-opt-box">
                                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
                                         <span>Lulus</span>
