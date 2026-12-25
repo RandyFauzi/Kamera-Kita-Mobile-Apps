@@ -116,8 +116,12 @@ def verify_clip_dir(clip_dir: Path) -> bool:
         errors.append(f"Encrypted files present (must be decrypted for buyer): {[p.name for p in enc_files]}")
 
     video = clip_dir / "video.mp4"
+    if not video.is_file():
+        mp4s = sorted(p for p in clip_dir.glob("*.mp4") if p.is_file() and not p.name.endswith("_narrated.mp4"))
+        if mp4s:
+            video = mp4s[0]
     if not video.is_file() or video.stat().st_size == 0:
-        errors.append("Missing or empty video.mp4")
+        errors.append("Missing or empty video MP4")
 
     imu_errs, imu_counts = check_imu_csv(clip_dir / "imu.csv")
     errors.extend(imu_errs)
