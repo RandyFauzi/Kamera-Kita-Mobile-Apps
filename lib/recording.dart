@@ -861,6 +861,10 @@ class _RecordTabState extends State<RecordTab> {
       ((widget.task['duration_limit_minutes'] as num?)?.toInt() ?? 20)
           .clamp(1, 120);
   int get targetDurationSeconds => durationLimitMinutes * 60;
+  // Stop 2 seconds early when auto-stop is active so H.264/MP4 encoder flush
+  // never pushes the final file past the strict 20-minute (1200s) ceiling.
+  int get effectiveAutoStopSeconds =>
+      targetDurationSeconds > 10 ? targetDurationSeconds - 2 : targetDurationSeconds;
   bool get _handsInFrame => (_stableHandCount ?? 0) >= 2;
 
   int _recordingSeconds = 0;
@@ -1121,7 +1125,7 @@ class _RecordTabState extends State<RecordTab> {
           if (!mounted || !recording) return;
           final nextSec = _recordingSeconds + 1;
           setState(() => _recordingSeconds = nextSec);
-          if (autoStopEnabled && nextSec >= targetDurationSeconds && !busy) {
+          if (autoStopEnabled && nextSec >= effectiveAutoStopSeconds && !busy) {
             _recordingTicker?.cancel();
             unawaited(_stopRecordingNow(autoStopped: true));
           }

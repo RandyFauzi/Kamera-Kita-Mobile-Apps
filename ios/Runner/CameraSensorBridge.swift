@@ -300,9 +300,18 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
     case .portrait, .portraitUpsideDown:
       mapped = "PORTRAIT"
     default:
-      if let iface = UIApplication.shared.connectedScenes
-        .compactMap({ $0 as? UIWindowScene })
-        .first?.interfaceOrientation {
+      // Head-mount often tilts >45° downward (.faceDown / .faceUp), where
+      // UIDeviceOrientation cannot distinguish left vs right landscape.
+      // Use live accelerometer gravity X-axis when available to avoid 180° upside-down recordings.
+      if let acc = motionManager.accelerometerData?.acceleration {
+        if abs(acc.x) >= 0.2 && abs(acc.x) >= abs(acc.y) {
+          mapped = acc.x < 0 ? "LANDSCAPE_LEFT" : "LANDSCAPE_RIGHT"
+        }
+      }
+      if mapped == nil,
+         let iface = UIApplication.shared.connectedScenes
+          .compactMap({ $0 as? UIWindowScene })
+          .first?.interfaceOrientation {
         switch iface {
         case .landscapeRight:
           mapped = "LANDSCAPE_LEFT"
@@ -401,8 +410,11 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
     case "stopPreview":
       sessionQueue.async { [weak self] in
         guard let self = self else { return }
-        if !self.isRecording && self.session.isRunning {
-          self.session.stopRunning()
+        if !self.isRecording {
+          if self.session.isRunning {
+            self.session.stopRunning()
+          }
+          self.motionManager.stopAccelerometerUpdates()
         }
       }
       DispatchQueue.main.async {
@@ -705,6 +717,11 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
                 result(FlutterError(code: "CAMERA", message: err.localizedDescription, details: nil))
               } else {
                 UIApplication.shared.isIdleTimerDisabled = true
+                if self.motionManager.isAccelerometerAvailable && !self.isRecording {
+                  self.motionManager.accelerometerUpdateInterval = 0.2
+                  self.motionManager.startAccelerometerUpdates()
+                }
+                self.updateOrientationState()
                 result(self.capabilitiesPayload())
               }
             }
