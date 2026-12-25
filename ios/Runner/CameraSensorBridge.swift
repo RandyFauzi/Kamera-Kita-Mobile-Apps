@@ -94,6 +94,7 @@ final class PerceptionStreamHandler: NSObject, FlutterStreamHandler {
 
 final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, AVCaptureVideoDataOutputSampleBufferDelegate, AVSpeechSynthesizerDelegate {
   private let keychainService = "com.kamerakita.mobile.secure"
+  private let signingKeyTag = "com.kamerakita.mobile.signing.ecdsa.p256"
   private let speechSynthesizer = AVSpeechSynthesizer()
   private var pendingSpeechResult: FlutterResult?
   private var countdownPlayer: AVAudioPlayer?
@@ -1121,7 +1122,9 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
         let imuSha256 = self.computeFileSHA256(url: dir.appendingPathComponent("imu.csv"))
         let frameTsSha256 = self.computeFileSHA256(url: dir.appendingPathComponent("frame_timestamps.csv"))
 
-        var integrityBlock: [String: Any] = [:]
+        var integrityBlock: [String: Any] = [
+          "signature_algorithm": "SHA256withECDSA",
+        ]
         if let videoSha256 = videoSha256 {
           integrityBlock["video_sha256"] = videoSha256
         }
@@ -1132,7 +1135,7 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
           integrityBlock["frame_timestamps_sha256"] = frameTsSha256
         }
 
-        let manifest: [String: Any] = [
+        var manifest: [String: Any] = [
           "schema_version": "3.3",
           "platform": "ios",
           "session_id": sessionId,
@@ -1170,7 +1173,26 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
           "integrity": integrityBlock,
           "specs": specs,
         ]
-        let manifestData = try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted])
+
+        let signed = self.signManifestPayload(manifest)
+        integrityBlock["manifest_sha256"] = signed.manifestSha256
+        if let pem = signed.publicKeyPem {
+          integrityBlock["public_key_pem"] = pem
+        }
+        if let sig = signed.signatureHex {
+          integrityBlock["signature"] = sig
+        }
+        manifest["integrity"] = integrityBlock
+        manifest["device_trust"] = [
+          "hardware_backed": signed.hardwareBacked,
+          "security_level": signed.hardwareBacked ? "SECURE_ENCLAVE" : "KEYCHAIN",
+          "key_tag": self.signingKeyTag,
+        ]
+
+        let manifestData = try JSONSerialization.data(
+          withJSONObject: manifest,
+          options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        )
         try manifestData.write(to: dir.appendingPathComponent("manifest.json"))
 
         self.finishCapture(data: ["id": sessionId, "directory": dir.path], error: nil)
@@ -1399,6 +1421,117 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
     }) {}
     let digest = hasher.finalize()
     return digest.map { String(format: "%02x", $0) }.joined()
+  }
+
+  // MARK: - Hardware-Backed ECDSA P-256 Manifest Signing (Secure Enclave / Keychain)
+
+  private func getOrCreateSigningKey() -> (key: SecKey, hardwareBacked: Bool)? {
+    guard let tagData = signingKeyTag.data(using: .utf8) else { return nil }
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassKey,
+      kSecAttrApplicationTag as String: tagData,
+      kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+      kSecReturnRef as String: true,
+    ]
+    var item: CFTypeRef?
+    if SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let existing = item {
+      let key = existing as! SecKey
+      let attrs = SecKeyCopyAttributes(key) as? [String: Any]
+      let tokenId = attrs?[kSecAttrTokenID as String] as? String
+      return (key, tokenId == (kSecAttrTokenIDSecureEnclave as String))
+    }
+
+    // 1. Try Secure Enclave hardware-backed P-256 key first
+    if let access = SecAccessControlCreateWithFlags(
+      kCFAllocatorDefault,
+      kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+      .privateKeyUsage,
+      nil
+    ) {
+      let seAttrs: [String: Any] = [
+        kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+        kSecAttrKeySizeInBits as String: 256,
+        kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave,
+        kSecPrivateKeyAttrs as String: [
+          kSecAttrIsPermanent as String: true,
+          kSecAttrApplicationTag as String: tagData,
+          kSecAttrAccessControl as String: access,
+        ],
+      ]
+      var seError: Unmanaged<CFError>?
+      if let key = SecKeyCreateRandomKey(seAttrs as CFDictionary, &seError) {
+        return (key, true)
+      }
+    }
+
+    // 2. Fallback to persistent Keychain ECDSA P-256 key
+    let kcAttrs: [String: Any] = [
+      kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+      kSecAttrKeySizeInBits as String: 256,
+      kSecPrivateKeyAttrs as String: [
+        kSecAttrIsPermanent as String: true,
+        kSecAttrApplicationTag as String: tagData,
+        kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+      ],
+    ]
+    var kcError: Unmanaged<CFError>?
+    if let key = SecKeyCreateRandomKey(kcAttrs as CFDictionary, &kcError) {
+      return (key, false)
+    }
+    return nil
+  }
+
+  private func exportPublicKeyPem(privateKey: SecKey) -> String? {
+    guard let pubKey = SecKeyCopyPublicKey(privateKey) else { return nil }
+    var error: Unmanaged<CFError>?
+    guard let rawX963 = SecKeyCopyExternalRepresentation(pubKey, &error) as Data? else { return nil }
+    // ASN.1 DER SubjectPublicKeyInfo header for secp256r1 (P-256) uncompressed point (65 bytes)
+    let spkiHeaderBytes: [UInt8] = [
+      0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86,
+      0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a,
+      0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03,
+      0x42, 0x00,
+    ]
+    var der = Data(spkiHeaderBytes)
+    der.append(rawX963)
+    let b64 = der.base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed])
+    return "-----BEGIN PUBLIC KEY-----\n\(b64)\n-----END PUBLIC KEY-----"
+  }
+
+  private func signManifestPayload(_ baseManifest: [String: Any]) -> (manifestSha256: String, signatureHex: String?, publicKeyPem: String?, hardwareBacked: Bool) {
+    let keyPair = getOrCreateSigningKey()
+    let hardwareBacked = keyPair?.hardwareBacked ?? false
+    let publicKeyPem = keyPair.flatMap { exportPublicKeyPem(privateKey: $0.key) }
+
+    var toHash = baseManifest
+    if var integrity = toHash["integrity"] as? [String: Any] {
+      integrity["signature_algorithm"] = "SHA256withECDSA"
+      if let pem = publicKeyPem {
+        integrity["public_key_pem"] = pem
+      }
+      toHash["integrity"] = integrity
+    }
+
+    let canonicalData = (try? JSONSerialization.data(
+      withJSONObject: toHash,
+      options: [.sortedKeys, .withoutEscapingSlashes]
+    )) ?? Data()
+    let digest = SHA256.hash(data: canonicalData)
+    let manifestSha256 = digest.map { String(format: "%02x", $0) }.joined()
+
+    var signatureHex: String? = nil
+    if let privateKey = keyPair?.key {
+      var signError: Unmanaged<CFError>?
+      if let sigData = SecKeyCreateSignature(
+        privateKey,
+        .ecdsaSignatureMessageX962SHA256,
+        canonicalData as CFData,
+        &signError
+      ) as Data? {
+        signatureHex = sigData.map { String(format: "%02x", $0) }.joined()
+      }
+    }
+    return (manifestSha256, signatureHex, publicKeyPem, hardwareBacked)
   }
 
   private func buildSpecs(url: URL) -> [String: Any] {

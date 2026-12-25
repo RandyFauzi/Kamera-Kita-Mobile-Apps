@@ -70,11 +70,21 @@ class KeystoreManager {
         }
 
         return mapOf(
-            "algorithm" to "ES256",
+            "algorithm" to "SHA256withECDSA",
             "hardware_backed" to isHardware,
             "security_level" to securityLevel,
-            "strongbox" to isStrongBox // Simplified for Phase 1
+            "strongbox" to isStrongBox
         )
+    }
+
+    fun getPublicKeyPem(): String? {
+        return runCatching {
+            val pubBytes = keyStore.getCertificate(KEY_ALIAS)?.publicKey?.encoded ?: return null
+            val b64 = android.util.Base64.encodeToString(pubBytes, android.util.Base64.NO_WRAP)
+                .chunked(64)
+                .joinToString("\n")
+            "-----BEGIN PUBLIC KEY-----\n$b64\n-----END PUBLIC KEY-----"
+        }.getOrNull()
     }
 
     fun signData(data: ByteArray): ByteArray {

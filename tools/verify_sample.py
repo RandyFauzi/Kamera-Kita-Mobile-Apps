@@ -152,6 +152,12 @@ def verify_clip_dir(clip_dir: Path) -> bool:
                     )
             else:
                 errors.append("manifest.json missing valid integrity.video_sha256")
+            if not integrity.get("signature"):
+                errors.append("manifest.json missing integrity.signature")
+            if not integrity.get("manifest_sha256"):
+                errors.append("manifest.json missing integrity.manifest_sha256")
+            if not integrity.get("signature_algorithm"):
+                errors.append("manifest.json missing integrity.signature_algorithm")
         else:
             errors.append("manifest.json missing 'integrity' block")
 

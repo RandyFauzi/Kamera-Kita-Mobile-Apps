@@ -63,6 +63,7 @@ class EpisodeManager(
         )
         
         // 1. Construct canonical manifest without signature block
+        val publicKeyPem = keystoreManager.getPublicKeyPem()
         val integrityBlock = mutableMapOf<String, Any?>(
             "video_sha256" to videoHash,
             "imu_sha256" to imuHash,
@@ -70,6 +71,9 @@ class EpisodeManager(
         )
         if (frameTsHash != null) {
             integrityBlock["frame_timestamps_sha256"] = frameTsHash
+        }
+        if (publicKeyPem != null) {
+            integrityBlock["public_key_pem"] = publicKeyPem
         }
         baseManifest["integrity"] = integrityBlock
 
