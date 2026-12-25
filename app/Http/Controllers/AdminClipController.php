@@ -287,6 +287,11 @@ class AdminClipController extends Controller
         }
         $hasOriginal = $archive->file($base, 'source/video.mp4') !== null
             || ClipAsset::query()->where('clip_revision_id', $revision->id)->where('asset_type', 'video')->exists();
+        $videoAsset = ClipAsset::query()
+            ->where('clip_revision_id', $revision->id)
+            ->where('asset_type', 'video')
+            ->latest('id')
+            ->first();
         $hasSelectedVideo = $hasOriginal;
         if ($revision->narrated) {
             $hasR2Narration = ClipAsset::query()->where('clip_revision_id', $revision->id)->where('asset_type', 'narration_video')->exists();
@@ -306,7 +311,7 @@ class AdminClipController extends Controller
         return view('admin.clip', compact(
             'clip', 'revision', 'revisions', 'documents', 'consents', 'hasImu',
             'hasFrameTimestamps', 'hasManifest', 'manifest', 'hasOriginal',
-            'hasSelectedVideo', 'history', 'latest'
+            'videoAsset', 'hasSelectedVideo', 'history', 'latest'
         ));
     }
 
