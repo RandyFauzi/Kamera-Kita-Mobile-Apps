@@ -502,6 +502,21 @@ class UploadQueueManager {
         'region': meta['region'],
       });
 
+      final manifestMap = await readJson('manifest.json');
+      final integrityMap = manifestMap['integrity'] is Map
+          ? Map<String, dynamic>.from(manifestMap['integrity'] as Map)
+          : const <String, dynamic>{};
+      final videoSha256 = await _resolveFileSha256(
+        File(videoPath),
+        preferredSha256: integrityMap['video_sha256']?.toString(),
+      );
+      final narrationFile = activeVersion != null
+          ? file('narration/$activeVersion.mp4')
+          : null;
+      final narrationSha256 = narrationFile != null && await narrationFile.exists()
+          ? await _resolveFileSha256(narrationFile)
+          : null;
+
       Response<dynamic> response;
       try {
         final videoResult = await _uploadFileParallelV2(
@@ -509,6 +524,7 @@ class UploadQueueManager {
           clipId,
           File(videoPath),
           'video',
+          expectedSha256: videoSha256,
           checkpointFile: file('upload_checkpoint_video.json'),
           cancelToken: cancelToken,
           baseProgress: 0.0,
@@ -521,6 +537,7 @@ class UploadQueueManager {
             clipId,
             file('narration/$activeVersion.mp4'),
             'narration_video',
+            expectedSha256: narrationSha256,
             checkpointFile: file('upload_checkpoint_narration.json'),
             cancelToken: cancelToken,
             baseProgress: 0.75,
@@ -543,10 +560,12 @@ class UploadQueueManager {
             'metadata': metadataJson,
             'inspection': inspectionJson,
             'review': reviewJson,
+            if (videoSha256 != null) 'video_sha256': videoSha256,
             if (videoResult.parts.isNotEmpty)
               'parts': jsonEncode(videoResult.parts),
             if (narrationResult != null) ...{
               'narration_session_id': narrationResult.sessionId,
+              if (narrationSha256 != null) 'narration_sha256': narrationSha256,
               if (narrationResult.parts.isNotEmpty)
                 'narration_parts': jsonEncode(narrationResult.parts),
             },
@@ -725,11 +744,36 @@ class UploadQueueManager {
     }
   }
 
+  static final RegExp _sha256HexRe = RegExp(r'^[a-fA-F0-9]{64}$');
+
+  Future<String?> _resolveFileSha256(
+    File source, {
+    String? preferredSha256,
+  }) async {
+    final trimmed = preferredSha256?.trim().toLowerCase();
+    if (trimmed != null && _sha256HexRe.hasMatch(trimmed)) {
+      return trimmed;
+    }
+    try {
+      final nativeHash = await _channel.invokeMethod<String>('sha256File', {
+        'path': source.path,
+      });
+      final clean = nativeHash?.trim().toLowerCase();
+      if (clean != null && _sha256HexRe.hasMatch(clean)) {
+        return clean;
+      }
+    } catch (_) {
+      // Ignore in widget tests without native handler.
+    }
+    return null;
+  }
+
   Future<_ParallelUploadResult> _uploadFileParallelV2(
     Dio client,
     String clipId,
     File source,
     String assetType, {
+    String? expectedSha256,
     required File checkpointFile,
     required CancelToken cancelToken,
     required double baseProgress,
@@ -791,6 +835,7 @@ class UploadQueueManager {
           'asset_type': assetType,
           'total_bytes': totalBytes,
           'chunk_size': chosenChunkSize,
+          if (expectedSha256 != null) 'sha256': expectedSha256,
         },
       );
       final initData = initRes.data as Map;

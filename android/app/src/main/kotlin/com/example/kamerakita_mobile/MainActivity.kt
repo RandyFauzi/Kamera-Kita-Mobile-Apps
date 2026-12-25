@@ -730,6 +730,27 @@ class MainActivity : FlutterActivity() {
                     }
                     startActivityForResult(intent, 42)
                 }
+                "sha256File" -> {
+                    val path = call.argument<String>("path")?.trim().orEmpty()
+                    if (path.isEmpty()) {
+                        result.error("INVALID", "Missing file path", null)
+                        return@setMethodCallHandler
+                    }
+                    val targetFile = File(path)
+                    if (!targetFile.isFile) {
+                        result.error("NOT_FOUND", "Berkas tidak ditemukan.", null)
+                        return@setMethodCallHandler
+                    }
+                    activityScope.launch(Dispatchers.IO) {
+                        val hash = runCatching { HashManager().computeSHA256(targetFile) }.getOrNull()
+                        withContext(Dispatchers.Main) {
+                            if (!isFinishing && !isDestroyed) {
+                                if (hash != null) result.success(hash)
+                                else result.error("HASH", "Gagal menghitung SHA-256 berkas.", null)
+                            }
+                        }
+                    }
+                }
                 "deleteClip" -> {
                     val rawId = call.argument<String>("id")?.trim().orEmpty()
                     if (rawId.isEmpty() || rawId.contains("/") || rawId.contains("..")) {

@@ -26,6 +26,8 @@ class EpisodeManager(
         val episodeId = UUID.randomUUID().toString()
         val videoHash = hashManager.computeSHA256(videoFile)
         val imuHash = hashManager.computeSHA256(imuFile)
+        val frameTsFile = File(videoFile.parentFile, "frame_timestamps.csv")
+        val frameTsHash = if (frameTsFile.isFile) hashManager.computeSHA256(frameTsFile) else null
         
         val keyInfo = keystoreManager.getOrCreateKeyInfo()
         
@@ -66,6 +68,9 @@ class EpisodeManager(
             "imu_sha256" to imuHash,
             "signature_algorithm" to keyInfo["algorithm"] as String
         )
+        if (frameTsHash != null) {
+            integrityBlock["frame_timestamps_sha256"] = frameTsHash
+        }
         baseManifest["integrity"] = integrityBlock
 
         // 2. Hash exact canonical bytes

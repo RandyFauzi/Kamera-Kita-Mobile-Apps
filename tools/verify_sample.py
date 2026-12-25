@@ -16,10 +16,19 @@ Usage:
 """
 
 import csv
+import hashlib
 import json
 import math
 import sys
 from pathlib import Path
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def check_imu_csv(path: Path) -> tuple[list[str], dict]:
@@ -131,6 +140,20 @@ def verify_clip_dir(clip_dir: Path) -> bool:
         for block in ("sync", "camera", "imu", "quality"):
             if not isinstance(manifest.get(block), dict):
                 errors.append(f"manifest.json missing '{block}' block")
+
+        integrity = manifest.get("integrity", {})
+        if isinstance(integrity, dict):
+            expected_video_sha = integrity.get("video_sha256")
+            if isinstance(expected_video_sha, str) and len(expected_video_sha) == 64 and video.is_file():
+                actual_video_sha = sha256_file(video)
+                if actual_video_sha.lower() != expected_video_sha.lower():
+                    errors.append(
+                        f"SHA-256 MISMATCH: video.mp4={actual_video_sha} != manifest={expected_video_sha}"
+                    )
+            else:
+                errors.append("manifest.json missing valid integrity.video_sha256")
+        else:
+            errors.append("manifest.json missing 'integrity' block")
 
         cam = manifest.get("camera", {})
         if isinstance(cam, dict):

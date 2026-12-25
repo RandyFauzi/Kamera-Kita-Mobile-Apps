@@ -2,6 +2,7 @@ import AVFoundation
 import AVKit
 import AudioToolbox
 import CoreMotion
+import CryptoKit
 import Flutter
 import Security
 import UIKit
@@ -502,6 +503,22 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
       result(payload)
     case "cleanupUploadFiles":
       result(nil)
+    case "sha256File":
+      let args = call.arguments as? [String: Any]
+      guard let path = args?["path"] as? String, !path.isEmpty else {
+        result(FlutterError(code: "INVALID", message: "Missing file path", details: nil))
+        return
+      }
+      DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        let hash = self?.computeFileSHA256(url: URL(fileURLWithPath: path))
+        DispatchQueue.main.async {
+          if let hash = hash {
+            result(hash)
+          } else {
+            result(FlutterError(code: "HASH", message: "Gagal menghitung SHA-256 berkas.", details: nil))
+          }
+        }
+      }
     case "openPilot":
       if let urlStr = call.arguments as? String, let url = URL(string: urlStr) {
         DispatchQueue.main.async {
@@ -1100,6 +1117,21 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
           cameraBlock["cy"] = (cy * 100).rounded() / 100
         }
 
+        let videoSha256 = self.computeFileSHA256(url: finalUrl)
+        let imuSha256 = self.computeFileSHA256(url: dir.appendingPathComponent("imu.csv"))
+        let frameTsSha256 = self.computeFileSHA256(url: dir.appendingPathComponent("frame_timestamps.csv"))
+
+        var integrityBlock: [String: Any] = [:]
+        if let videoSha256 = videoSha256 {
+          integrityBlock["video_sha256"] = videoSha256
+        }
+        if let imuSha256 = imuSha256 {
+          integrityBlock["imu_sha256"] = imuSha256
+        }
+        if let frameTsSha256 = frameTsSha256 {
+          integrityBlock["frame_timestamps_sha256"] = frameTsSha256
+        }
+
         let manifest: [String: Any] = [
           "schema_version": "3.3",
           "platform": "ios",
@@ -1135,6 +1167,7 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
             "blur_score_min": (blurMin * 10).rounded() / 10,
             "blurry_frame_ratio": (blurryRatio * 1000).rounded() / 1000,
           ],
+          "integrity": integrityBlock,
           "specs": specs,
         ]
         let manifestData = try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted])
@@ -1352,6 +1385,21 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
   }
 
   // MARK: - MP4 Inspector, Playback & History
+
+  private func computeFileSHA256(url: URL) -> String? {
+    guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+    defer { try? handle.close() }
+    var hasher = SHA256()
+    let chunkSize = 1024 * 1024 // 1 MB streaming buffer
+    while autoreleasepool(invoking: {
+      let data = handle.readData(ofLength: chunkSize)
+      if data.isEmpty { return false }
+      hasher.update(data: data)
+      return true
+    }) {}
+    let digest = hasher.finalize()
+    return digest.map { String(format: "%02x", $0) }.joined()
+  }
 
   private func buildSpecs(url: URL) -> [String: Any] {
     let asset = AVURLAsset(url: url)
