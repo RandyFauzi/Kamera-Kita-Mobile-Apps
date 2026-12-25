@@ -84,22 +84,22 @@
 
                         <div class="kk-clip-actions-bar">
                             @if($hasSelectedVideo)
-                                <a class="btn-sm" href="{{ $artifactUrl($revision->narrated ? 'narration' : 'original') }}" download="{{ $revision->narrated ? 'narasi.mp4' : 'asli.mp4' }}">Unduh {{ $revision->narrated ? 'Video Bernarasi' : 'Video Asli' }}</a>
+                                <a class="btn-sm" href="{{ $artifactUrl($revision->narrated ? 'narration' : 'original') }}?download=1" download="{{ $fileStem }}{{ $revision->narrated ? '_narrated.mp4' : '.mp4' }}">Unduh {{ $revision->narrated ? 'Video Bernarasi' : 'Video Asli' }}</a>
                             @endif
                             @if($revision->narrated && $hasOriginal)
-                                <a class="btn-sm" href="{{ $artifactUrl('original') }}" download="asli.mp4">Unduh Sumber Asli</a>
+                                <a class="btn-sm" href="{{ $artifactUrl('original') }}?download=1" download="{{ $fileStem }}.mp4">Unduh Sumber Asli</a>
                             @endif
                             @if($hasImu)
-                                <a class="btn-sm" href="{{ $artifactUrl('imu') }}">Unduh CSV IMU</a>
+                                <a class="btn-sm" href="{{ $artifactUrl('imu') }}?download=1" download="{{ $fileStem }}_imu.csv">Unduh CSV IMU</a>
                             @endif
                             @if($hasFrameTimestamps)
-                                <a class="btn-sm" href="{{ $artifactUrl('frame_timestamps') }}">Frame Timestamps CSV</a>
+                                <a class="btn-sm" href="{{ $artifactUrl('frame_timestamps') }}?download=1" download="{{ $fileStem }}_frame_timestamps.csv">Frame Timestamps CSV</a>
                             @endif
                             @if($documents['metadata'] !== null)
-                                <a class="btn-sm" href="{{ $artifactUrl('metadata') }}">Metadata JSON</a>
+                                <a class="btn-sm" href="{{ $artifactUrl('metadata') }}?download=1" download="{{ $fileStem }}_metadata.json">Metadata JSON</a>
                             @endif
                             @if($hasManifest)
-                                <a class="btn-sm" href="{{ $artifactUrl('manifest') }}">Manifest</a>
+                                <a class="btn-sm" href="{{ $artifactUrl('manifest') }}?download=1" download="{{ $fileStem }}_manifest.json">Manifest</a>
                             @endif
                         </div>
 

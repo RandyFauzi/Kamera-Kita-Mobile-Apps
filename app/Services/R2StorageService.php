@@ -100,9 +100,15 @@ class R2StorageService
         Http::withHeaders($headers)->delete($url);
     }
 
-    public function presignGetObject(string $objectKey, int $expiresSeconds = 900): string
+    public function presignGetObject(string $objectKey, int $expiresSeconds = 900, ?string $downloadFilename = null): string
     {
-        return $this->presignUrl('GET', $this->objectPath($objectKey), [], $expiresSeconds);
+        $query = [];
+        if ($downloadFilename !== null && $downloadFilename !== '') {
+            $safe = preg_replace('/[^a-zA-Z0-9._-]/', '_', $downloadFilename) ?: 'download';
+            $query['response-content-disposition'] = "attachment; filename=\"{$safe}\"";
+        }
+
+        return $this->presignUrl('GET', $this->objectPath($objectKey), $query, $expiresSeconds);
     }
 
     public function putObject(string $objectKey, string $contents, string $contentType = 'application/octet-stream'): void
