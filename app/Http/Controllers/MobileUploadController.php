@@ -28,8 +28,9 @@ class MobileUploadController extends Controller
             'asset_type' => 'required|in:video,narration_video',
             'total_bytes' => 'required|integer|min:1',
             'chunk_size' => 'nullable|integer|min:1048576|max:16777216',
-            'sha256' => 'nullable|string|size:64',
+            'sha256' => ['nullable', 'string', 'regex:/\A[a-fA-F0-9]{64}\z/'],
         ]);
+        $expectedSha = isset($data['sha256']) ? strtolower($data['sha256']) : null;
 
         $ownerId = $request->user()->getKey();
         $clipUuid = strtolower($data['clip_id']);
@@ -54,7 +55,7 @@ class MobileUploadController extends Controller
                 'total_bytes' => $totalBytes,
                 'chunk_size' => $chunkSize,
                 'uploaded_parts' => [],
-                'expected_sha256' => $data['sha256'] ?? null,
+                'expected_sha256' => $expectedSha,
                 'status' => 'uploading',
                 'expires_at' => now()->addHours(24),
             ]);
@@ -86,7 +87,7 @@ class MobileUploadController extends Controller
             'total_bytes' => $totalBytes,
             'chunk_size' => $chunkSize,
             'uploaded_parts' => [],
-            'expected_sha256' => $data['sha256'] ?? null,
+            'expected_sha256' => $expectedSha,
             'status' => 'uploading',
             'expires_at' => now()->addHours(24),
         ]);
@@ -137,7 +138,9 @@ class MobileUploadController extends Controller
             'inspection' => 'required|json|max:32768',
             'review' => 'required|json|max:16384',
             'parts' => 'nullable|json|max:65536',
+            'video_sha256' => ['nullable', 'string', 'regex:/\A[a-fA-F0-9]{64}\z/'],
             'narration_session_id' => 'nullable|uuid',
+            'narration_sha256' => ['nullable', 'string', 'regex:/\A[a-fA-F0-9]{64}\z/'],
             'narration_parts' => 'nullable|json|max:65536',
             'sensor' => 'required|file|mimetypes:text/plain,text/csv,application/csv|max:524288',
             'frame_timestamps' => 'nullable|file|mimetypes:text/plain,text/csv,application/csv|max:102400',
@@ -278,11 +281,24 @@ class MobileUploadController extends Controller
                 $r2->putObject($jsonDoc['key'], $jsonDoc['contents'], 'application/json');
             }
 
-            $sourceHash = $session->expected_sha256 ?: hash('sha256', $session->object_key);
+            $manifestVideoSha = null;
+            if ($manifestContents !== null) {
+                $decodedManifest = json_decode($manifestContents, true);
+                $candidateSha = is_array($decodedManifest) ? ($decodedManifest['integrity']['video_sha256'] ?? null) : null;
+                if (is_string($candidateSha) && preg_match('/\A[a-fA-F0-9]{64}\z/', $candidateSha) === 1) {
+                    $manifestVideoSha = strtolower($candidateSha);
+                }
+            }
+            $sourceHash = $session->expected_sha256
+                ?: (isset($data['video_sha256']) ? strtolower($data['video_sha256']) : null)
+                ?: $manifestVideoSha;
+            $narrationHash = $narrationSession?->expected_sha256
+                ?: (isset($data['narration_sha256']) ? strtolower($data['narration_sha256']) : null);
             DB::transaction(function () use (
                 $ownerId,
                 $clipUuid,
                 $sourceHash,
+                $narrationHash,
                 $version,
                 $metadata,
                 $imuStatus,
@@ -330,7 +346,7 @@ class MobileUploadController extends Controller
                         'storage_disk' => 'r2',
                         'object_key' => $narrationSession->object_key,
                         'size_bytes' => $narrationSession->total_bytes,
-                        'sha256' => $narrationSession->expected_sha256,
+                        'sha256' => $narrationHash,
                         'duration_seconds' => (float) $metadata['duration'],
                     ]);
                 }

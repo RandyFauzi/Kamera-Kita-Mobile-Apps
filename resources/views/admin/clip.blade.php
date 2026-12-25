@@ -188,6 +188,18 @@
                     @endif
 
                     <div class="kk-clip-subbox">
+                        @php
+                            $videoSha256 = $videoAsset?->sha256
+                                ?? (is_array($manifest ?? null) ? ($manifest['integrity']['video_sha256'] ?? null) : null);
+                        @endphp
+                        @if(is_string($videoSha256) && $videoSha256 !== '')
+                            <div class="kk-clip-subbox-row">
+                                <span class="kk-sub-label">Video SHA-256</span>
+                                <div class="kk-sub-val">
+                                    <code style="font-size:12px;word-break:break-all;">{{ $videoSha256 }}</code>
+                                </div>
+                            </div>
+                        @endif
                         <div class="kk-clip-subbox-row">
                             <span class="kk-sub-label">Validasi IMU</span>
                             <div class="kk-sub-val">
