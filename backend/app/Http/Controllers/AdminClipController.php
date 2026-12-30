@@ -377,13 +377,17 @@ class AdminClipController extends Controller
 
     /**
      * Technical QC guard: prevents approving clips that exceed the 20-minute cap
-     * or fail automated technical checks in inspection.json.
+     * (with a 2-second MP4 encoder/audio rounding tolerance) or fail automated
+     * technical checks in inspection.json.
      *
      * @param  array<string, mixed>  $documents
      * @return list<string>
      */
     private function qcApprovalBlockers(array $documents): array
     {
+        $maxDurationSec = 1200.0;
+        $toleranceSec = 2.0;
+
         $blockers = [];
         $meta = is_array($documents['metadata'] ?? null) ? $documents['metadata'] : [];
         $insp = is_array($documents['inspection'] ?? null) ? $documents['inspection'] : [];
@@ -394,18 +398,29 @@ class AdminClipController extends Controller
         } elseif (isset($meta['duration']) && is_numeric($meta['duration'])) {
             $durationSec = (float) $meta['duration'];
         }
-        if ($durationSec !== null && $durationSec > 1200.0) {
+        $exceedsMaxDuration = $durationSec !== null && $durationSec > ($maxDurationSec + $toleranceSec);
+        if ($exceedsMaxDuration) {
             $blockers[] = sprintf(
                 'Durasi video melebihi batas maksimal 20 menit (%.1f detik). Tidak dapat disetujui.',
                 $durationSec,
             );
         }
 
+        $withinDurationTolerance = $durationSec !== null
+            && $durationSec >= 60.0
+            && $durationSec <= ($maxDurationSec + $toleranceSec);
+
         $checks = is_array($insp['checks'] ?? null) ? $insp['checks'] : [];
         foreach ($checks as $label => $passed) {
-            if ($passed === false) {
-                $blockers[] = "Gagal pemeriksaan teknis: {$label}.";
+            if ($passed !== false) {
+                continue;
             }
+            $labelLower = mb_strtolower((string) $label);
+            $isDurationRangeCheck = str_contains($labelLower, 'durasi') && str_contains($labelLower, '20');
+            if ($isDurationRangeCheck && $withinDurationTolerance) {
+                continue;
+            }
+            $blockers[] = "Gagal pemeriksaan teknis: {$label}.";
         }
 
         return $blockers;
