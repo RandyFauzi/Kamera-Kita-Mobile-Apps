@@ -6,6 +6,7 @@ use App\Models\Clip;
 use App\Models\ClipAsset;
 use App\Services\ClipArchive;
 use App\Services\ClipFilename;
+use App\Services\ManifestVerifier;
 use App\Services\R2StorageService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -82,7 +83,7 @@ class PublicTrialController extends Controller
         );
     }
 
-    public function show(string $uuid, ClipArchive $archive): Response
+    public function show(string $uuid, ClipArchive $archive, ManifestVerifier $verifier): Response
     {
         $clip = $this->findApprovedClipOrFail($uuid);
         $revision = $clip->revisions()->where('hash', $clip->active_hash)->firstOrFail();
@@ -134,6 +135,12 @@ class PublicTrialController extends Controller
             || in_array('frame_timestamps_csv', $r2Types, true);
         $hasManifest = $manifest !== null || in_array('manifest_json', $r2Types, true);
         $fileStem = ClipFilename::stem($clip, $revision, is_array($documents['metadata'] ?? null) ? $documents['metadata'] : null);
+        $videoAsset = ClipAsset::query()
+            ->where('clip_revision_id', $revision->id)
+            ->whereIn('asset_type', ['video', 'original_video'])
+            ->latest('id')
+            ->first();
+        $manifestVerification = $verifier->verify($manifest, $videoAsset?->sha256, (int) $clip->user_id);
 
         return $this->withSecurityHeaders(
             response()->view('trial.show', compact(
@@ -147,6 +154,8 @@ class PublicTrialController extends Controller
                 'hasFrameTimestamps',
                 'hasManifest',
                 'fileStem',
+                'videoAsset',
+                'manifestVerification',
             ))
         );
     }

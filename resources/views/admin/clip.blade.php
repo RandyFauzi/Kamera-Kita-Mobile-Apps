@@ -35,6 +35,11 @@
             </div>
         </div>
         <div class="actions">
+            @can('view', $clip)
+            <a class="btn-sm" href="{{ route('admin.clips.certificate', [$clip, $revision->hash]) }}" target="_blank" rel="noopener">
+                <span>Sertifikat Kepemilikan</span>
+            </a>
+            @endcan
             @can('download', $clip)
             <a class="button" href="{{ route('admin.clips.bundle', [$clip, $revision->hash]) }}">
                 <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
@@ -197,6 +202,29 @@
                                 <span class="kk-sub-label">Video SHA-256</span>
                                 <div class="kk-sub-val">
                                     <code style="font-size:12px;word-break:break-all;">{{ $videoSha256 }}</code>
+                                </div>
+                            </div>
+                        @endif
+                        @if(isset($manifestVerification))
+                            @php
+                                $mvStatus = $manifestVerification['status'] ?? 'missing';
+                                $mvBadge = $mvStatus === 'verified' ? 'approved' : ($mvStatus === 'invalid' ? 'rejected' : 'pending');
+                            @endphp
+                            <div class="kk-clip-subbox-row">
+                                <span class="kk-sub-label">Sertifikasi &amp; Signature</span>
+                                <div class="kk-sub-val" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+                                    <span class="badge {{ $mvBadge }}">{{ $manifestVerification['label'] ?? '—' }}</span>
+                                    @if(!empty($manifestVerification['security_level']) && $manifestVerification['security_level'] !== 'UNKNOWN')
+                                        <span class="badge">{{ $manifestVerification['security_level'] }}</span>
+                                    @endif
+                                    @if(!empty($manifestVerification['public_key_fingerprint']))
+                                        <span class="muted">Key: <code>{{ $manifestVerification['public_key_fingerprint'] }}</code></span>
+                                    @endif
+                                    @if($manifestVerification['owner_bound'] === true)
+                                        <span class="badge approved">Owner Bound ✓</span>
+                                    @elseif($manifestVerification['owner_bound'] === false)
+                                        <span class="badge rejected">Owner Mismatch</span>
+                                    @endif
                                 </div>
                             </div>
                         @endif
