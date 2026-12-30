@@ -22,6 +22,7 @@ class EpisodeManager(
         imuMetadata: Map<String, Any?>,
         syncMetadata: Map<String, Any?> = emptyMap(),
         qualityMetadata: Map<String, Any?> = emptyMap(),
+        ownershipMetadata: Map<String, Any?> = emptyMap(),
     ): Map<String, Any?> {
         val episodeId = UUID.randomUUID().toString()
         val videoHash = hashManager.computeSHA256(videoFile)
@@ -30,6 +31,7 @@ class EpisodeManager(
         val frameTsHash = if (frameTsFile.isFile) hashManager.computeSHA256(frameTsFile) else null
         
         val keyInfo = keystoreManager.getOrCreateKeyInfo()
+        val isHardware = (keyInfo["hardware_backed"] as? Boolean) == true
         
         val encryptedVideo = File(videoFile.parentFile, "video.mp4.enc")
         val encryptedImu = File(imuFile.parentFile, "imu.csv.enc")
@@ -44,16 +46,18 @@ class EpisodeManager(
                 "episode_id" to episodeId,
                 "session_id" to sessionTiming["session_id"]
             ) + sessionTiming,
+            "ownership" to ownershipMetadata,
             "sync" to syncMetadata,
             "capture" to captureMetadata,
             "camera" to cameraMetadata,
             "imu" to imuMetadata,
             "quality" to qualityMetadata,
             "device_trust" to mapOf(
-                "hardware_backed" to keyInfo["hardware_backed"],
+                "hardware_backed" to isHardware,
                 "security_level" to keyInfo["security_level"],
                 "strongbox" to keyInfo["strongbox"],
-                "play_integrity_status" to "NOT_CONFIGURED"
+                "attestation_status" to (if (isHardware) "HARDWARE_KEYSTORE_ATTESTED" else "SOFTWARE_KEYSTORE"),
+                "play_integrity_status" to "CLIENT_READY_PENDING_CLOUD_PROJECT"
             ),
             "storage" to mapOf(
                 "encrypted" to true,

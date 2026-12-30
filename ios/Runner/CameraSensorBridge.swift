@@ -3,6 +3,7 @@ import AVKit
 import AudioToolbox
 import CoreMotion
 import CryptoKit
+import DeviceCheck
 import Flutter
 import Security
 import UIKit
@@ -138,8 +139,10 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
   private var accelDeltaM2: Double = 0
   private var sessionStartedAtNs: Int64 = 0
 
-  // Per-frame video sync, intrinsics & mount
+  // Per-frame video sync, intrinsics, mount & ownership binding
   private var currentMount = "head_mount"
+  private var currentOwnerUserId: String? = nil
+  private var currentOwnerEmailSha256: String? = nil
   private var videoFrameIndex = 0
   private var videoFirstPtsNs: Int64 = 0
   private var videoLastPtsNs: Int64 = 0
@@ -925,6 +928,22 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
 
     currentMount = (metadata["mount"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "head_mount"
     if currentMount.isEmpty { currentMount = "head_mount" }
+    if let uid = metadata["owner_user_id"] {
+      let uidStr = "\(uid)".trimmingCharacters(in: .whitespacesAndNewlines)
+      currentOwnerUserId = uidStr.isEmpty ? nil : uidStr
+    } else {
+      currentOwnerUserId = nil
+    }
+    if let email = metadata["owner_email"] as? String {
+      let cleanEmail = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      if !cleanEmail.isEmpty, let emailData = cleanEmail.data(using: .utf8) {
+        currentOwnerEmailSha256 = SHA256.hash(data: emailData).map { String(format: "%02x", $0) }.joined()
+      } else {
+        currentOwnerEmailSha256 = nil
+      }
+    } else {
+      currentOwnerEmailSha256 = nil
+    }
     currentSessionId = sessionId
     currentSessionDir = dir
     lastFinalization = nil
@@ -1152,12 +1171,25 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
           integrityBlock["frame_timestamps_sha256"] = frameTsSha256
         }
 
+        var ownershipBlock: [String: Any] = [
+          "app_bundle_id": Bundle.main.bundleIdentifier ?? "com.kamerakita.mobile",
+        ]
+        if let uid = self.currentOwnerUserId {
+          ownershipBlock["owner_user_id"] = uid
+        }
+        if let emailSha = self.currentOwnerEmailSha256 {
+          ownershipBlock["owner_email_sha256"] = emailSha
+        }
+
+        let appAttestSupported = DCAppAttestService.shared.isSupported
+
         var manifest: [String: Any] = [
           "schema_version": "3.3",
           "platform": "ios",
           "session_id": sessionId,
           "device": self.deviceDisplayName(),
           "session_started_at_ns": self.sessionStartedAtNs,
+          "ownership": ownershipBlock,
           "sync": [
             "clock_source": "mach_absolute_time",
             "video_first_pts_ns": self.videoFirstPtsNs,
@@ -1204,6 +1236,8 @@ final class CameraSensorBridge: NSObject, AVCaptureFileOutputRecordingDelegate, 
           "hardware_backed": signed.hardwareBacked,
           "security_level": signed.hardwareBacked ? "SECURE_ENCLAVE" : "KEYCHAIN",
           "key_tag": self.signingKeyTag,
+          "app_attest_supported": appAttestSupported,
+          "attestation_status": appAttestSupported ? "APP_ATTEST_READY" : "KEYCHAIN_SIGNED",
         ]
 
         let manifestData = try JSONSerialization.data(

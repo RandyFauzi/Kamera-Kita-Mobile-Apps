@@ -12,6 +12,7 @@ use App\Services\AdminAudit;
 use App\Services\ClipArchive;
 use App\Services\ClipFilename;
 use App\Services\ImuCsv;
+use App\Services\ManifestVerifier;
 use App\Services\R2StorageService;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -256,7 +257,7 @@ class AdminClipController extends Controller
         ]);
     }
 
-    public function show(Request $request, Clip $clip, ClipArchive $archive): View
+    public function show(Request $request, Clip $clip, ClipArchive $archive, ManifestVerifier $verifier): View
     {
         Gate::authorize('view', $clip);
         $requested = $request->validate(['revisi' => 'nullable|regex:/\A[a-f0-9]{64}\z/']);
@@ -310,12 +311,68 @@ class AdminClipController extends Controller
         $latest = $history->currentPage() === 1 ? $history->first() : $revision->latestReview()->first();
         $qcBlockers = $this->qcApprovalBlockers($documents);
         $fileStem = ClipFilename::stem($clip, $revision, is_array($documents['metadata'] ?? null) ? $documents['metadata'] : null);
+        $manifestVerification = $verifier->verify($manifest, $videoAsset?->sha256, (int) $clip->user_id);
 
         return view('admin.clip', compact(
             'clip', 'revision', 'revisions', 'documents', 'consents', 'hasImu',
             'hasFrameTimestamps', 'hasManifest', 'manifest', 'hasOriginal',
-            'videoAsset', 'hasSelectedVideo', 'history', 'latest', 'qcBlockers', 'fileStem'
+            'videoAsset', 'hasSelectedVideo', 'history', 'latest', 'qcBlockers',
+            'fileStem', 'manifestVerification'
         ));
+    }
+
+    public function certificate(Request $request, Clip $clip, string $hash, ClipArchive $archive, ManifestVerifier $verifier): View|\Illuminate\Http\Response
+    {
+        Gate::authorize('view', $clip);
+        $revision = $clip->revisions()->where('hash', $hash)->firstOrFail();
+        $base = $archive->base($clip->user_id, $clip->uuid);
+        $documents = [];
+        foreach (['metadata', 'review'] as $name) {
+            try {
+                $documents[$name] = $archive->json($base, "revisions/{$revision->hash}/$name.json");
+            } catch (JsonException|RuntimeException) {
+                $documents[$name] = null;
+            }
+        }
+        $manifest = null;
+        try {
+            $manifest = $archive->json($base, 'source/manifest.json');
+        } catch (JsonException|RuntimeException) {
+            $manifest = null;
+        }
+        $consents = $archive->consentNames($base, $revision->hash);
+        $videoAsset = ClipAsset::query()
+            ->where('clip_revision_id', $revision->id)
+            ->where('asset_type', 'video')
+            ->latest('id')
+            ->first();
+        $latestQc = $revision->latestReview()->first();
+        $certificate = $verifier->buildCertificate(
+            $clip,
+            $revision,
+            $manifest,
+            is_array($documents['metadata'] ?? null) ? $documents['metadata'] : null,
+            is_array($documents['review'] ?? null) ? $documents['review'] : null,
+            $videoAsset,
+            $latestQc,
+            $consents,
+        );
+
+        if ($request->query('format') === 'json') {
+            $stem = ClipFilename::stem($clip, $revision, is_array($documents['metadata'] ?? null) ? $documents['metadata'] : null);
+
+            return response(
+                json_encode($certificate, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                200,
+                [
+                    'Content-Type' => 'application/json; charset=UTF-8',
+                    'Content-Disposition' => "attachment; filename=\"{$stem}_certificate.json\"",
+                    'Cache-Control' => 'private, no-store',
+                ],
+            );
+        }
+
+        return view('admin.certificate', compact('clip', 'revision', 'certificate'));
     }
 
     /**
@@ -424,7 +481,7 @@ class AdminClipController extends Controller
         return response()->download($file, $finalName, $headers + ['Content-Type' => 'application/octet-stream']);
     }
 
-    public function bundle(Clip $clip, string $hash, ClipArchive $archive, R2StorageService $r2): BinaryFileResponse
+    public function bundle(Clip $clip, string $hash, ClipArchive $archive, R2StorageService $r2, ManifestVerifier $verifier): BinaryFileResponse
     {
         Gate::authorize('download', $clip);
         $revision = $clip->revisions()->where('hash', $hash)->firstOrFail();
@@ -499,6 +556,37 @@ class AdminClipController extends Controller
             '',
         ]);
         if ($zip->addFromString('DATASET_DATASHEET.md', $datasheet)) {
+            $added++;
+        }
+
+        $manifestForCert = null;
+        try {
+            $manifestForCert = $archive->json($base, 'source/manifest.json');
+        } catch (JsonException|RuntimeException) {
+            $manifestForCert = null;
+        }
+        $reviewForCert = null;
+        try {
+            $reviewForCert = $archive->json($base, "revisions/$hash/review.json");
+        } catch (JsonException|RuntimeException) {
+            $reviewForCert = null;
+        }
+        $videoAssetForCert = ClipAsset::query()
+            ->where('clip_revision_id', $revision->id)
+            ->where('asset_type', 'video')
+            ->latest('id')
+            ->first();
+        $certPayload = $verifier->buildCertificate(
+            $clip,
+            $revision,
+            $manifestForCert,
+            is_array($meta) ? $meta : null,
+            is_array($reviewForCert) ? $reviewForCert : null,
+            $videoAssetForCert,
+            $revision->latestReview()->first(),
+            $archive->consentNames($base, $hash),
+        );
+        if ($zip->addFromString('certificate.json', json_encode($certPayload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE))) {
             $added++;
         }
 

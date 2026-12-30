@@ -905,6 +905,15 @@ class MainActivity : FlutterActivity() {
                     try {
                         val task = requireNotNull(call.argument<Map<String, Any>>("metadata"))
                         val mountValue = (task["mount"] as? String)?.trim()?.ifEmpty { null } ?: "head_mount"
+                        val ownerUid = task["owner_user_id"]?.toString()?.trim()?.ifEmpty { null }
+                        val ownerEmailClean = (task["owner_email"] as? String)?.trim()?.lowercase()?.ifEmpty { null }
+                        val ownerEmailSha = ownerEmailClean?.let { HashManager().computeStringSHA256(it) }
+                        val ownershipMeta = mutableMapOf<String, Any?>(
+                            "app_bundle_id" to applicationContext.packageName,
+                        ).apply {
+                            if (ownerUid != null) put("owner_user_id", ownerUid)
+                            if (ownerEmailSha != null) put("owner_email_sha256", ownerEmailSha)
+                        }
                         val json = JSONObject(task)
                             .put("mount", mountValue)
                             .put("device", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
@@ -1015,6 +1024,7 @@ class MainActivity : FlutterActivity() {
                                             imuMeta,
                                             syncMeta,
                                             qualityMeta,
+                                            ownershipMeta,
                                         )
                                         val jsonStr = org.json.JSONObject(finalPayload).toString()
                                         File(dir, "manifest.json").writeText(jsonStr)

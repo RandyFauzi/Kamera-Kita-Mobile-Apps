@@ -46,6 +46,8 @@ Route::prefix('admin')->name('admin.')->group(function (): void {
         Route::delete('rekaman/{clip}', [AdminClipController::class, 'destroy'])->whereNumber('clip')->name('clips.destroy');
         Route::get('rekaman/{clip}/revisi/{hash}/zip', [AdminClipController::class, 'bundle'])
             ->whereNumber('clip')->where('hash', '[a-f0-9]{64}')->name('clips.bundle');
+        Route::get('rekaman/{clip}/revisi/{hash}/sertifikat', [AdminClipController::class, 'certificate'])
+            ->whereNumber('clip')->where('hash', '[a-f0-9]{64}')->name('clips.certificate');
         Route::get('rekaman/{clip}/revisi/{hash}/artefak/{artifact}', [AdminClipController::class, 'artifact'])
             ->whereNumber('clip')->where('hash', '[a-f0-9]{64}')->where('artifact', '[a-z0-9.]+')->name('clips.artifact');
         Route::post('rekaman/{clip}/revisi/{hash}/qc', [AdminClipController::class, 'review'])

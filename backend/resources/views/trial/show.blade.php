@@ -128,6 +128,9 @@
                                     @if(isset($mImu['actual_mean_rate_hz']))
                                         <span class="badge">IMU: {{ $mImu['actual_mean_rate_hz'] }} Hz</span>
                                     @endif
+                                    @if(isset($manifestVerification) && ($manifestVerification['status'] ?? '') === 'verified')
+                                        <span class="badge approved">ECDSA Signature Verified ✓</span>
+                                    @endif
                                     @if(!empty($mCam['mount']) || !empty($mCam['lens']))
                                         <span class="badge">Camera: {{ $mCam['mount'] ?? '—' }} · {{ $mCam['lens'] ?? '—' }}</span>
                                     @endif
