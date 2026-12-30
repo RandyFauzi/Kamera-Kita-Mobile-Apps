@@ -680,12 +680,31 @@ class MainActivity : FlutterActivity() {
                                 }
                                 else -> null
                             }
+                            val plainFrameTs = File(clipDir, "frame_timestamps.csv")
+                            val frameTsPath = if (plainFrameTs.isFile) plainFrameTs.path else null
                             withContext(Dispatchers.Main) {
                                 if (!isFinishing && !isDestroyed) {
-                                    result.success(mapOf("video_path" to videoPath, "imu_path" to imuPath))
+                                    val payload = mutableMapOf<String, Any?>(
+                                        "video_path" to videoPath,
+                                        "imu_path" to imuPath,
+                                    )
+                                    if (frameTsPath != null) {
+                                        payload["frame_timestamps_path"] = frameTsPath
+                                    }
+                                    result.success(payload)
                                 }
                             }
-                        } catch (e: Exception) {
+                        } catch (e: OutOfMemoryError) {
+                            withContext(Dispatchers.Main) {
+                                if (!isFinishing && !isDestroyed) {
+                                    result.error(
+                                        "PREPARE_UPLOAD_OOM",
+                                        "Klip lama terenkripsi terlalu besar untuk RAM perangkat. Rekam ulang di versi terbaru agar langsung tersimpan tanpa dekripsi.",
+                                        null,
+                                    )
+                                }
+                            }
+                        } catch (e: Throwable) {
                             withContext(Dispatchers.Main) {
                                 if (!isFinishing && !isDestroyed) {
                                     result.error("PREPARE_UPLOAD", e.message ?: "Gagal menyiapkan berkas unggahan", null)

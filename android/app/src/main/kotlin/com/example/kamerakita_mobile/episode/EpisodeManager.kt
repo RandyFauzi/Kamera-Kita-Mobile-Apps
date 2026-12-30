@@ -32,13 +32,10 @@ class EpisodeManager(
         
         val keyInfo = keystoreManager.getOrCreateKeyInfo()
         val isHardware = (keyInfo["hardware_backed"] as? Boolean) == true
-        
-        val encryptedVideo = File(videoFile.parentFile, "video.mp4.enc")
-        val encryptedImu = File(imuFile.parentFile, "imu.csv.enc")
-        encryptionManager.encryptFile(videoFile, encryptedVideo)
-        encryptionManager.encryptFile(imuFile, encryptedImu)
-        storage.cleanupTempFiles(videoFile, imuFile)
 
+        // Keep video.mp4 & imu.csv directly in Android's app-private FBE sandbox
+        // (matching iOS) so large 5-20+ minute videos never trigger AES-GCM
+        // DECRYPT_MODE OutOfMemoryError on Android Conscrypt during upload/playback.
         val baseManifest = mutableMapOf<String, Any?>(
             "schema_version" to "3.3",
             "platform" to "android",
@@ -60,9 +57,8 @@ class EpisodeManager(
                 "play_integrity_status" to "CLIENT_READY_PENDING_CLOUD_PROJECT"
             ),
             "storage" to mapOf(
-                "encrypted" to true,
-                "cipher" to "AES-256-GCM",
-                "keystore_alias" to "KameraKitaDataKey"
+                "encrypted" to false,
+                "sandbox" to "app_private_fbe"
             )
         )
         
