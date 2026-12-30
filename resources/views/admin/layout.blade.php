@@ -97,7 +97,7 @@
     </aside>
     <div class="workspace">
         <header class="topbar">
-            <div class="topbar-title">@yield('title')</div>
+            <span class="topbar-title">@yield('title')</span>
             <div class="topbar-right">
                 <span class="tz-pill">WITA · Asia/Makassar</span>
             </div>
